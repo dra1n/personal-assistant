@@ -4,7 +4,9 @@
             [pa.memory.consolidation :as consolidation]
             [pa.memory.extraction :as extraction]
             [pa.memory.records :as records]
+            [pa.session.naming :as naming]
             [pa.state.db :as db]
+            [pa.storage.session :as session]
             [pa.tools.mcp :as mcp]
             [pa.tools.mcp.client :as client]
             [pa.tools.registry :as tools]
@@ -324,6 +326,59 @@
             (finish))
           (catch Exception e
             (log/warn e ":extraction/classify failed") (finish)))))))
+
+;; --- :session/name ------------------------------------------------------
+;;
+;; params: {:turns <conversation vector> :name <explicit slug or nil> :done <promise or nil>}
+;;
+;; Derives the name a session will be saved under and dispatches
+;; :session/named. The impure hop is the LLM call; the rename it leads to is
+;; :session/save. Three ways out, and all of them dispatch:
+;;
+;;   an explicit /save <name>  — no model involved
+;;   too short, or no provider — the deterministic fallback
+;;   otherwise                 — the model, falling back if it fails
+;;
+;; A session must always end up saved, so there is no path here that dispatches
+;; nothing. Naming failure degrades the name, never the durability.
+
+(defmethod execute-effect :session/name [_ {:keys [turns name done]} {:keys [llm-provider dispatch!]}]
+  (letfn [(finish [{:keys [title slug]}]
+            (dispatch! {:event/type :session/named :title title :slug slug :done done}))]
+    (if-let [explicit (naming/sanitize-slug name)]
+      (finish {:title (or (not-empty name) explicit) :slug explicit})
+      (if (or (nil? llm-provider) (not (naming/nameable? turns)))
+        (finish (naming/fallback-name turns))
+        (future
+          (finish
+           (try
+             (let [{:keys [content]} (provider/invoke llm-provider (naming/naming-messages turns) {})]
+               (naming/name-for turns content))
+             (catch Exception e
+               (log/warn e ":session/name failed — falling back to a deterministic name")
+               (naming/fallback-name turns)))))))))
+
+;; --- :session/save -------------------------------------------------------
+;;
+;; params: {:title <string> :slug <string> :ended-at <Instant or nil> :done <promise or nil>}
+;; ctx must contain :current-session and :switch-session! from :storage/events.
+;;
+;; The rename is the whole of saving, so this is idempotent by construction: a
+;; session whose directory already carries a saved name has nothing left to
+;; move, and only its sidecar is rewritten.
+
+(defmethod execute-effect :session/save [_ {:keys [title slug ended-at done]} {:keys [current-session switch-session!]}]
+  (letfn [(finish [] (when done (deliver done :ok)))]
+    (if-let [current (when current-session (current-session))]
+      (let [saved (session/save! current (cond-> {:session/title title
+                                                  :session/slug  slug}
+                                           ended-at (assoc :session/ended-at ended-at)))]
+        (when switch-session! (switch-session! saved))
+        (log/info "session saved" {:session/dir   (:session/dir saved)
+                                   :session/title title})
+        (finish))
+      (do (log/debug ":session/save — no session open, nothing to save")
+          (finish)))))
 
 ;; --- :wisdom/merge -------------------------------------------------------
 ;;

@@ -53,9 +53,14 @@
 (def ^:private saved-re       (re-pattern (str stamp-pattern "-.+")))
 
 (defn timestamp
-  "The directory-name form of an instant: 2026-09-04T14-32."
-  [^Instant instant]
-  (.format stamp-formatter instant))
+  "The directory-name form of an instant: 2026-09-04T14-32. Accepts an Instant
+  or a java.util.Date, because :session/created-at is an Instant in a live
+  session value and comes back from the sidecar as a Date — the same #inst
+  asymmetry event timestamps have."
+  [instant]
+  (.format stamp-formatter (if (instance? java.util.Date instant)
+                             (.toInstant ^java.util.Date instant)
+                             ^Instant instant)))
 
 (defn provisional-name?
   "Is this directory name a session that was never saved?"
@@ -69,20 +74,64 @@
 
 (defn provisional-dir-name
   "The provisional name for a session started at instant."
-  [^Instant instant]
+  [instant]
   (str provisional-prefix (timestamp instant)))
 
+(defn saved-dir-name
+  "The saved name for a session started at instant and named slug. The timestamp
+  leads so a listing sorts chronologically; the slug follows so it is greppable."
+  [instant slug]
+  (str (timestamp instant) "-" slug))
+
+;; Two sessions can start in the same minute, and two can be about the same
+;; thing in the same minute, so both shapes need a disambiguating suffix. It
+;; keeps whichever shape it was appended to — `.live-…-2` is still provisional,
+;; `…-slug-2` is still saved — which is what lets collision handling stay
+;; indifferent to which kind of name it is resolving.
+(def ^:private max-collision-attempts 100)
+
+(defn candidate-names
+  "base, base-2, base-3, … — the names a colliding session tries in order."
+  [base]
+  (cons base (map #(str base "-" %) (range 2 (+ 2 max-collision-attempts)))))
+
 (defn unique-dir
-  "The first name under root not already taken: base, then base-2, base-3, …
-  Two sessions can start in the same minute, and two can be about the same thing
-  in the same minute, so both shapes need this. The suffix keeps whichever shape
-  it was appended to — `.live-…-2` is still provisional, `…-slug-2` still saved."
+  "The first name under root not already taken. Advisory only: it answers what
+  a name would be, and races with anything else creating directories. Use
+  claim-dir! or rename-dir! when the answer has to hold."
   ^java.io.File [root base]
-  (loop [n 1]
-    (let [f (io/file root (if (= 1 n) base (str base "-" n)))]
-      (if (.exists f)
-        (recur (inc n))
-        f))))
+  (first (remove #(.exists ^java.io.File %)
+                 (map #(io/file root %) (candidate-names base)))))
+
+(defn claim-dir!
+  "Create the first free directory under root named base, base-2, base-3, … and
+  return it. Decided by mkdir's own failure rather than by a prior existence
+  check, so two processes racing for one name cannot both believe they won it."
+  ^java.io.File [root base]
+  (.mkdirs (io/file (str root)))
+  ;; `some`, not `first`+`filter`: mkdir is a side effect, and filter over a
+  ;; chunked seq would run it 32 times before anyone looked at the first result.
+  (or (some (fn [name]
+              (let [f (io/file root name)]
+                (when (.mkdir f) f)))
+            (candidate-names base))
+      (throw (ex-info "could not claim a session directory"
+                      {:root root :base base :attempts max-collision-attempts}))))
+
+(defn rename-dir!
+  "Move dir to the first free name under its own parent named base, base-2, … and
+  return the new directory. Files/move without REPLACE_EXISTING fails rather
+  than clobbering, which is what makes retrying on collision safe rather than
+  merely likely to work. Returns nil if every candidate was taken."
+  ^java.io.File [^java.io.File dir base]
+  (let [root (.getParentFile dir)]
+    (some (fn [name]
+            (let [target (io/file root name)]
+              (try
+                (.toFile (java.nio.file.Files/move (.toPath dir) (.toPath target)
+                                                   (make-array java.nio.file.CopyOption 0)))
+                (catch java.nio.file.FileAlreadyExistsException _ nil))))
+          (candidate-names base))))
 
 ;; ---------------------------------------------------------------------------
 ;; Paths & session values
@@ -165,9 +214,8 @@
   exists — a crash one event in still leaves something recovery can name."
   [root]
   (let [now      (Instant/now)
-        dir      (unique-dir root (provisional-dir-name now))
+        dir      (claim-dir! root (provisional-dir-name now))
         metadata (new-metadata (random-uuid) now)]
-    (.mkdirs dir)
     (spit (events-path dir) "")
     (write-metadata! dir metadata)
     (assoc metadata :session/dir (str dir))))
@@ -199,3 +247,32 @@
   (assoc (or (read-metadata dir)
              (new-metadata nil nil))
          :session/dir (str dir)))
+
+;; ---------------------------------------------------------------------------
+;; Saving
+;;
+;; Saving a session *is* renaming its directory — there is no state to flip.
+;; That is what makes it idempotent for free: a session whose directory is
+;; already a saved name has nothing left to rename, so `/save` followed by quit
+;; updates the sidecar twice and moves the directory once.
+;; ---------------------------------------------------------------------------
+
+(defn save!
+  "Apply metadata updates to a session and, if it is still provisional, rename
+  its directory to `<timestamp>-<slug>`. Returns the updated session value.
+
+  The sidecar is written before the move so a crash between the two leaves a
+  named sidecar in a provisional directory — recovery renames it and loses
+  nothing. A rename that cannot find a free name leaves the session provisional
+  and durable rather than failing: naming degrades, durability does not."
+  [session updates]
+  (let [merged (merge session updates)]
+    (write-metadata! (:session/dir session) merged)
+    (if-not (provisional? session)
+      merged
+      (let [slug   (or (:session/slug merged) "session")
+            target (rename-dir! (io/file (:session/dir session))
+                                (saved-dir-name (:session/created-at merged) slug))]
+        (if target
+          (assoc merged :session/dir (str target))
+          merged)))))

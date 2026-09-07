@@ -28,15 +28,15 @@ is marked **(deviates)** and is justified in `requirements.md` §Design decision
       `<PA_HOME>/events/events.edn`: no existence check, no skip, no warning, no cleanup.
 
 ### Group 2 — Naming
-- [ ] Add a session-naming LLM call producing a short kebab-case slug plus a one-line
+- [x] Add a session-naming LLM call producing a short kebab-case slug plus a one-line
       title, prefixed with the session's start timestamp for sortability.
       **(deviates)** — a small dedicated call, not a field folded into extraction.
-- [ ] Slug sanitation: length cap, filesystem-safe characters, no leading dot (which
+- [x] Slug sanitation: length cap, filesystem-safe characters, no leading dot (which
       would collide with the provisional prefix).
-- [ ] Deterministic fallback when the LLM is unavailable or the conversation is too short
+- [x] Deterministic fallback when the LLM is unavailable or the conversation is too short
       to name: timestamp plus the first few words of the opening user message.
-- [ ] Collision handling on rename — same slug, same minute — without overwriting.
-- [ ] Make naming idempotent: a session whose name is no longer provisional is not
+- [x] Collision handling on rename — same slug, same minute — without overwriting.
+- [x] Make naming idempotent: a session whose name is no longer provisional is not
       renamed again.
 
 ### Group 3 — Crash recovery

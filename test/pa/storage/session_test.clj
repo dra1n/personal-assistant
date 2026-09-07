@@ -1,5 +1,6 @@
 (ns pa.storage.session-test
   (:require [clojure.java.io :as io]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is testing use-fixtures]]
             [pa.storage.events :as events]
             [pa.storage.session :as session])
@@ -175,3 +176,71 @@
   (doseq [t [:assistant/tool-call :tool/result :mcp/mentions-resolved
              :mcp/prompt-resolved :reminder/due :task/advanced]]
     (is (not (session/counts-as-message? {:event/type t})) (str t))))
+
+;; ---------------------------------------------------------------------------
+;; Saving — the rename is the whole of it
+;; ---------------------------------------------------------------------------
+
+(deftest save!-renames-the-directory-and-writes-the-sidecar
+  (let [s     (session/create! *root*)
+        _     (spit (session/events-path (:session/dir s)) "{:event/type :user/message}\n")
+        saved (session/save! s {:session/title "SQLite WAL and write locks"
+                                :session/slug  "sqlite-wal-and-write-locks"})]
+    (is (not (session/provisional? saved)))
+    (is (session/saved-name? (session/dir-name saved)))
+    (is (not (.exists (io/file (:session/dir s)))) "the provisional directory is gone")
+    (is (str/ends-with? (session/dir-name saved) "-sqlite-wal-and-write-locks"))
+    (testing "the events came along — the directory moved, the log did not change"
+      (is (= 1 (count (events/load-events (session/events-path (:session/dir saved)))))))
+    (testing "the sidecar records what it was named"
+      (let [metadata (session/read-metadata (:session/dir saved))]
+        (is (= "SQLite WAL and write locks" (:session/title metadata)))
+        (is (= "sqlite-wal-and-write-locks" (:session/slug metadata)))))))
+
+(deftest save!-keeps-the-timestamp-the-session-started-with
+  (let [s     (session/create! *root*)
+        saved (session/save! s {:session/slug "topic"})]
+    (is (str/starts-with? (session/dir-name saved)
+                          (session/timestamp (:session/created-at s)))
+        "the name sorts by when the session began, not when it was saved")))
+
+(deftest save!-resolves-a-collision-without-overwriting
+  (testing "same slug, same minute — the second session gets a suffix and
+            neither log is lost"
+    (let [a (session/create! *root*)
+          b (session/create! *root*)]
+      (spit (session/events-path (:session/dir a)) "{:event/type :test/a}\n")
+      (spit (session/events-path (:session/dir b)) "{:event/type :test/b}\n")
+      (let [saved-a (session/save! a {:session/slug "same-topic"})
+            saved-b (session/save! b {:session/slug "same-topic"})]
+        (is (not= (:session/dir saved-a) (:session/dir saved-b)))
+        (is (session/saved-name? (session/dir-name saved-b)))
+        (is (= :test/a (:event/type (first (events/load-events
+                                            (session/events-path (:session/dir saved-a)))))))
+        (is (= :test/b (:event/type (first (events/load-events
+                                            (session/events-path (:session/dir saved-b)))))))))))
+
+(deftest save!-is-idempotent-once-the-name-is-no-longer-provisional
+  (testing "/save followed by quit renames once and rewrites the sidecar twice"
+    (let [s      (session/create! *root*)
+          first  (session/save! s {:session/title "First" :session/slug "first-name"})
+          second (session/save! first {:session/title "Second" :session/slug "second-name"})]
+      (is (= (:session/dir first) (:session/dir second))
+          "a saved session is never renamed again, whatever the new slug says")
+      (is (str/ends-with? (session/dir-name second) "-first-name"))
+      (is (= "Second" (:session/title (session/read-metadata (:session/dir second))))
+          "but the sidecar still takes the update"))))
+
+(deftest save!-survives-a-session-with-no-slug
+  (testing "a rename with nothing to name it by still produces a saved shape"
+    (let [saved (session/save! (session/create! *root*) {})]
+      (is (session/saved-name? (session/dir-name saved))))))
+
+(deftest rename-dir!-never-clobbers-an-existing-directory
+  (let [a (session/create! *root*)
+        target "2026-09-04T14-32-taken"]
+    (.mkdirs (io/file *root* target))
+    (spit (str (io/file *root* target "marker")) "do not lose me")
+    (let [moved (session/rename-dir! (io/file (:session/dir a)) target)]
+      (is (not= target (.getName moved)))
+      (is (.exists (io/file *root* target "marker"))))))
