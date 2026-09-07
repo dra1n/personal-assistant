@@ -7,24 +7,24 @@ is marked **(deviates)** and is justified in `requirements.md` §Design decision
 ## Task groups
 
 ### Group 1 — Storage layout & the `:storage/events` seam
-- [ ] Define the on-disk layout: `<PA_HOME>/events/<session-dir>/events.edn` plus
+- [x] Define the on-disk layout: `<PA_HOME>/events/<session-dir>/events.edn` plus
       `<PA_HOME>/events/<session-dir>/session.edn`, with provisional sessions under the
       same parent behind a reserved `.live-` prefix.
-- [ ] Make the directory name the discriminator: provisional is `.live-<start-timestamp>`,
+- [x] Make the directory name the discriminator: provisional is `.live-<start-timestamp>`,
       saved is `<start-timestamp>-<content-slug>`. The two shapes must not be confusable
       by anything scanning the events directory.
-- [ ] Define and write the `session.edn` sidecar: `{:session/id :session/title
+- [x] Define and write the `session.edn` sidecar: `{:session/id :session/title
       :session/slug :session/created-at :session/ended-at :session/message-count
       :session/tags :session/summary}`.
-- [ ] Rework `:storage/events` so the active path lives in an atom rather than being
+- [x] Rework `:storage/events` so the active path lives in an atom rather than being
       closed over at `ig/init-key`: `{:path-fn :append-event! :switch! :current}`.
       Confirm the dispatcher ctx shape is unchanged.
-- [ ] Lazy creation: the first `:user/message` with no active session creates the
+- [x] Lazy creation: the first `:user/message` with no active session creates the
       provisional directory and the initial `session.edn`. Connecting, or dispatching a
       system/scheduler event, creates nothing.
-- [ ] Exclude scheduler-originated events from session logs by construction — not by
+- [x] Exclude scheduler-originated events from session logs by construction — not by
       filtering on read.
-- [ ] Verify by hand that nothing in the codebase references the legacy
+- [x] Verify by hand that nothing in the codebase references the legacy
       `<PA_HOME>/events/events.edn`: no existence check, no skip, no warning, no cleanup.
 
 ### Group 2 — Naming

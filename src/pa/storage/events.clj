@@ -2,7 +2,9 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
-            [integrant.core :as ig]))
+            [integrant.core :as ig]
+            [pa.storage.session :as session]
+            [taoensso.timbre :as log]))
 
 ;; java.time.Instant has no default EDN print method — emit #inst tagged literal
 ;; so round-trips via edn/read-string produce inst?-satisfying java.util.Date values.
@@ -31,9 +33,50 @@
            (mapv edn/read-string))
       [])))
 
+;; ---------------------------------------------------------------------------
+;; :storage/events — the session-aware event store
+;;
+;; The path an event is appended to is now held in an atom rather than closed
+;; over at init, because /load and /new change which session is active while the
+;; process runs. Every caller still goes through :append-event!, so the
+;; dispatcher ctx keeps the shape it has always had.
+;;
+;; Lazy creation lives here rather than in a handler because this is the only
+;; place that knows a real event is about to be written. Connecting creates
+;; nothing; neither does an event that never reaches :event/store. Scheduler
+;; events are excluded by construction rather than filtered on read — no
+;; scheduler handler emits :event/store, because none of them contributes to
+;; :conversation and replaying them would duplicate task state that is already
+;; durable in <PA_HOME>/tasks/.
+;;
+;; Nothing here knows about the pre-session <PA_HOME>/events/events.edn. It is
+;; deleted by hand, once, outside the app: no probe, no fallback, no warning, no
+;; cleanup. Its memories were extracted into <PA_HOME>/memory/ and the SQLite
+;; index long ago, and a compatibility check would outlive the file by years.
+;; ---------------------------------------------------------------------------
+
+(defn- ensure-session!
+  "The active session, opening one if there isn't one. Double-checked under a
+  lock because creating a directory is a side effect and swap! may retry."
+  [root active]
+  (or @active
+      (locking active
+        (or @active
+            (let [s (session/create! root)]
+              (log/info "session opened" {:session/dir (:session/dir s)})
+              (reset! active s))))))
+
 (defmethod ig/init-key :storage/events [_ {:keys [fs]}]
-  (let [path (str (:root fs) "/events/events.edn")]
-    {:path          path
-     :append-event! (partial append-event! path)}))
+  (let [root   (str (io/file (:root fs) "events"))
+        active (atom nil)]
+    {:root          root
+     :current       (fn [] @active)
+     :path-fn       (fn [] (some-> @active :session/dir session/events-path))
+     :switch!       (fn [session] (reset! active session))
+     :append-event! (fn [event]
+                      (let [s (ensure-session! root active)]
+                        (append-event! (session/events-path (:session/dir s)) event)
+                        (when (session/counts-as-message? event)
+                          (swap! active update :session/message-count inc))))}))
 
 (defmethod ig/halt-key! :storage/events [_ _])
