@@ -17,6 +17,7 @@
             [pa.llm.component]
             [pa.scheduler.core]
             [pa.session.handlers]
+            [pa.session.recovery]
             [pa.tools.fs.policy]
             [pa.tools.mcp]
             [pa.tools.mcp.policy]

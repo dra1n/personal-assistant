@@ -329,7 +329,10 @@
 
 ;; --- :session/name ------------------------------------------------------
 ;;
-;; params: {:turns <conversation vector> :name <explicit slug or nil> :done <promise or nil>}
+;; params: {:turns <conversation vector> :name <explicit slug or nil>
+;;          :session <session value or nil> :ended-at <Instant or nil> :done <promise or nil>}
+;;
+;; :session, :ended-at and :done are carried through untouched for :session/save.
 ;;
 ;; Derives the name a session will be saved under and dispatches
 ;; :session/named. The impure hop is the LLM call; the rename it leads to is
@@ -342,9 +345,10 @@
 ;; A session must always end up saved, so there is no path here that dispatches
 ;; nothing. Naming failure degrades the name, never the durability.
 
-(defmethod execute-effect :session/name [_ {:keys [turns name done]} {:keys [llm-provider dispatch!]}]
+(defmethod execute-effect :session/name [_ {:keys [turns name session ended-at done]} {:keys [llm-provider dispatch!]}]
   (letfn [(finish [{:keys [title slug]}]
-            (dispatch! {:event/type :session/named :title title :slug slug :done done}))]
+            (dispatch! {:event/type :session/named :title title :slug slug
+                        :session session :ended-at ended-at :done done}))]
     (if-let [explicit (naming/sanitize-slug name)]
       (finish {:title (or (not-empty name) explicit) :slug explicit})
       (if (or (nil? llm-provider) (not (naming/nameable? turns)))
@@ -360,20 +364,25 @@
 
 ;; --- :session/save -------------------------------------------------------
 ;;
-;; params: {:title <string> :slug <string> :ended-at <Instant or nil> :done <promise or nil>}
+;; params: {:title <string> :slug <string> :session <session value or nil>
+;;          :ended-at <Instant or nil> :done <promise or nil>}
 ;; ctx must contain :current-session and :switch-session! from :storage/events.
+;;
+;; Saves the active session unless :session names another one — a crashed session
+;; being recovered. That one is saved and stays closed: only the active session's
+;; own rename moves the append path.
 ;;
 ;; The rename is the whole of saving, so this is idempotent by construction: a
 ;; session whose directory already carries a saved name has nothing left to
 ;; move, and only its sidecar is rewritten.
 
-(defmethod execute-effect :session/save [_ {:keys [title slug ended-at done]} {:keys [current-session switch-session!]}]
+(defmethod execute-effect :session/save [_ {:keys [title slug ended-at done] target :session} {:keys [current-session switch-session!]}]
   (letfn [(finish [] (when done (deliver done :ok)))]
-    (if-let [current (when current-session (current-session))]
-      (let [saved (session/save! current (cond-> {:session/title title
+    (if-let [to-save (or target (when current-session (current-session)))]
+      (let [saved (session/save! to-save (cond-> {:session/title title
                                                   :session/slug  slug}
                                            ended-at (assoc :session/ended-at ended-at)))]
-        (when switch-session! (switch-session! saved))
+        (when (and switch-session! (not target)) (switch-session! saved))
         (log/info "session saved" {:session/dir   (:session/dir saved)
                                    :session/title title})
         (finish))

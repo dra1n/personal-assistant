@@ -21,16 +21,31 @@
   (locking write-lock
     (spit path (str (pr-str event) "\n") :append true)))
 
+(defn- parse-line
+  "The event on one log line, or nil if it cannot be read. A crash mid-append
+  leaves a truncated last line, and one lost event must not make the rest of
+  the session unloadable."
+  [path line-number line]
+  (try
+    (edn/read-string line)
+    (catch Exception e
+      (log/warn "skipping unreadable event" {:path path
+                                             :line line-number
+                                             :error (ex-message e)})
+      nil)))
+
 (defn load-events
   "Parse all events from the newline-delimited EDN log at path.
-  Returns a vector of event maps. Returns [] if the file is missing or empty."
+  Returns a vector of event maps. Returns [] if the file is missing or empty.
+  Unreadable lines are logged and skipped."
   [path]
   (let [f (io/file path)]
     (if (.exists f)
       (->> (slurp f)
            str/split-lines
-           (remove str/blank?)
-           (mapv edn/read-string))
+           (map-indexed (fn [i line] [(inc i) line]))
+           (remove (comp str/blank? second))
+           (into [] (keep (fn [[n line]] (parse-line path n line)))))
       [])))
 
 ;; ---------------------------------------------------------------------------

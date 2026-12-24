@@ -48,6 +48,10 @@
                            :mcp      #ig/ref :mcp/registry
                            :deltas   #ig/ref :ui/deltas}
 
+ :pa.session/recovery     {:logging    #ig/ref :pa.logging/timbre
+                           :events     #ig/ref :storage/events
+                           :dispatcher #ig/ref :pa.runtime/dispatcher}
+
  :pa/scheduler            {:logging    #ig/ref :pa.logging/timbre
                            :fs         #ig/ref :storage/fs
                            :dispatcher #ig/ref :pa.runtime/dispatcher}

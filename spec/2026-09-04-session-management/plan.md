@@ -40,13 +40,13 @@ is marked **(deviates)** and is justified in `requirements.md` §Design decision
       renamed again.
 
 ### Group 3 — Crash recovery
-- [ ] Startup scan of `<PA_HOME>/events/` for `.live-*` directories.
-- [ ] Promote each through the same naming-and-rename path a clean quit uses — recovery
+- [x] Startup scan of `<PA_HOME>/events/` for `.live-*` directories.
+- [x] Promote each through the same naming-and-rename path a clean quit uses — recovery
       is the save path, not a second implementation of it.
-- [ ] Promote several in turn, oldest first; never assume at most one.
-- [ ] Do not resume a promoted session as active — it is saved and closed; the client
+- [x] Promote several in turn, oldest first; never assume at most one.
+- [x] Do not resume a promoted session as active — it is saved and closed; the client
       starts fresh or picks it with `/load`.
-- [ ] Interim multi-process guard: skip a `.live-*` whose `events.edn` was modified within
+- [x] Interim multi-process guard: skip a `.live-*` whose `events.edn` was modified within
       the last few minutes. Note in code that Phase 11's single-instance lock supersedes
       this.
 
@@ -61,6 +61,9 @@ is marked **(deviates)** and is justified in `requirements.md` §Design decision
 - [ ] Load mechanics: save the outgoing session first, run extraction on it, replay the
       target's `events.edn` through `pa.runtime.replay/replay` into `:conversation`, and
       `:switch!` `:storage/events` to append there.
+- [ ] Terminate a truncated last line before appending to a loaded log. `load-events`
+      skips the half-written event a crash leaves, but the next append would land on the
+      same line and be lost with it.
 - [ ] `/sessions` — list saved sessions with title, date, and message count, read straight
       from the `session.edn` sidecars.
 - [ ] `/new` — end the current session (extract + name) and start a fresh one without
@@ -106,10 +109,10 @@ is marked **(deviates)** and is justified in `requirements.md` §Design decision
 - [ ] Scheduler events touch no session log: with a session active, firing a reminder and
       advancing a task leave its `events.edn` byte-identical; with no session active, both
       still work and create no directory.
-- [ ] Crash recovery: a `.live-*` directory is promoted on startup via the clean-quit
+- [x] Crash recovery: a `.live-*` directory is promoted on startup via the clean-quit
       naming path; two are promoted oldest-first; a promoted session is not resumed as
       active.
-- [ ] Recovery skips a `.live-*` whose `events.edn` was modified moments ago.
+- [x] Recovery skips a `.live-*` whose `events.edn` was modified moments ago.
 - [ ] Naming shapes are unambiguous: a provisional directory never matches the saved
       pattern and a saved one never matches the provisional pattern.
 - [ ] Quit path: quitting saves and names the session exactly once, and a `/save`

@@ -20,7 +20,7 @@
   files, not N large ones."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io])
-  (:import [java.time Instant ZoneId]
+  (:import [java.time Instant LocalDateTime ZoneId]
            [java.time.format DateTimeFormatter]))
 
 ;; java.time.Instant has no default EDN print method — same fix as storage.events.
@@ -76,6 +76,18 @@
   "The provisional name for a session started at instant."
   [instant]
   (str provisional-prefix (timestamp instant)))
+
+(defn started-at
+  "The instant a directory name's timestamp stands for, to the minute, or nil if
+  it has none. The fallback for a session whose sidecar is lost: the name still
+  says when it began."
+  [dir-name]
+  (when-let [stamp (re-find (re-pattern stamp-pattern) dir-name)]
+    (try
+      (-> (LocalDateTime/parse stamp stamp-formatter)
+          (.atZone (ZoneId/systemDefault))
+          .toInstant)
+      (catch java.time.DateTimeException _ nil))))
 
 (defn saved-dir-name
   "The saved name for a session started at instant and named slug. The timestamp
@@ -241,12 +253,21 @@
 
 (defn load-session
   "The session value for an existing directory: its sidecar plus the directory.
-  Falls back to a bare value when the sidecar is missing, so a directory is
-  always loadable."
+  When the sidecar is missing or unreadable it is rebuilt with a fresh id and
+  the start time the directory name carries, so a directory is always loadable
+  and always has what save! needs to name it."
   [dir]
   (assoc (or (read-metadata dir)
-             (new-metadata nil nil))
+             (new-metadata (random-uuid) (started-at (.getName (io/file (str dir))))))
          :session/dir (str dir)))
+
+(defn last-modified
+  "When the session in dir was last written to, in epoch milliseconds. Falls
+  back to the directory itself when events.edn is not there yet, so a session
+  another process is halfway through creating does not look ancient."
+  [dir]
+  (let [events (io/file (events-path dir))]
+    (.lastModified (if (.exists events) events (io/file (str dir))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Saving
