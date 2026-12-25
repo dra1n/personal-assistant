@@ -1780,23 +1780,23 @@ The seam is already in the right place and this is the cheap part.
 `pa.runtime.replay/replay` already takes a path. Sessions make that path
 mutable at runtime rather than fixed at init.
 
-- [ ] Define the on-disk layout: `<PA_HOME>/events/<session-dir>/events.edn`
+- [x] Define the on-disk layout: `<PA_HOME>/events/<session-dir>/events.edn`
   plus `<PA_HOME>/events/<session-dir>/session.edn`. Provisional sessions live
   under the same parent with a reserved prefix (e.g. `.live-<timestamp>`) so a
   listing can tell saved from unsaved without opening anything.
-- [ ] `session.edn` metadata: `{:session/id :session/title :session/slug
+- [x] `session.edn` metadata: `{:session/id :session/title :session/slug
   :session/created-at :session/ended-at :session/message-count
   :session/tags :session/summary}`. The sidecar exists so listing and searching
   sessions never has to parse a multi-megabyte `events.edn` — `/load`'s picker
   reads N small files, not N large ones.
-- [ ] Rework `:storage/events` so the active path is held in an atom rather than
+- [x] Rework `:storage/events` so the active path is held in an atom rather than
   closed over at init: `{:path-fn :append-event! :switch! :current}`. Every
   existing caller goes through `:append-event!` already, so the dispatcher ctx
   does not change shape.
-- [ ] Lazy creation: the first `:user/message` in a process with no active
+- [x] Lazy creation: the first `:user/message` in a process with no active
   session creates the provisional directory and writes an initial
   `session.edn`. Connecting, or dispatching a system/scheduler event, does not.
-- [ ] Scheduler-originated events are **not** session events and are not
+- [x] Scheduler-originated events are **not** session events and are not
   written to a session log. A session log exists to be replayed into
   `:conversation`, and no scheduler event contributes to it: `:reminder/due`
   adds a notification, `:task/{schedule,advanced,completed}` and
@@ -1817,7 +1817,7 @@ mutable at runtime rather than fixed at init.
   11, because it is a fact about the world rather than part of any conversation
   — and never inside whichever session happened to be open when it fired. See
   [ideas-backlog.md](ideas-backlog.md).
-- [ ] Correct the Phase 11 premise that "the scheduler can advance the
+- [x] Correct the Phase 11 premise that "the scheduler can advance the
   conversation with nobody connected" while doing this: nothing scheduled
   writes to `:conversation` today. If a proactive assistant turn is ever added,
   that is the change that reopens this decision, and it should say so.
@@ -1829,25 +1829,25 @@ mutable at runtime rather than fixed at init.
   preserve: its memories were already extracted into `<PA_HOME>/memory/` and
   the SQLite index, and nothing reads it back except a whole-file replay. The
   session code path knows only about session directories.
-- [ ] Make the directory name itself the discriminator, so recovery is a
+- [x] Make the directory name itself the discriminator, so recovery is a
   listing rather than a bookkeeping problem: a provisional session is
   `.live-<start-timestamp>` and a saved one is
   `<start-timestamp>-<content-slug>`. The leading dot keeps unsaved work out of
   ordinary listings and globs, and the two shapes cannot be confused by
   anything that scans the events directory.
-- [ ] Crash recovery on startup: scan `<PA_HOME>/events/` for `.live-*`
+- [x] Crash recovery on startup: scan `<PA_HOME>/events/` for `.live-*`
   directories. Each one is a session that was never closed, and its content is
   all there — promote it by running the normal naming pass over its
   `events.edn` and renaming it, exactly as a clean quit would have. Recovery is
   therefore the same code path as saving, not a second one.
-- [ ] A promoted session must not be silently resumed as the active one: it is
+- [x] A promoted session must not be silently resumed as the active one: it is
   saved and closed, and the client starts fresh or picks it with `/load`.
   Resuming a crashed session automatically means a crash loop reopens the same
   directory every boot.
-- [ ] Handle several `.live-*` directories at once — a crash, then another
+- [x] Handle several `.live-*` directories at once — a crash, then another
   crash — by promoting each in turn, oldest first. Startup must never assume
   there is at most one.
-- [ ] Guard the promotion against a live session in another process: with Phase
+- [x] Guard the promotion against a live session in another process: with Phase
   11 a daemon and a REPL can both be running, and one process must not rename
   the directory the other is appending to. The single-instance lock Phase 11
   introduces is the eventual answer; until then, skip a `.live-*` directory
@@ -1855,100 +1855,109 @@ mutable at runtime rather than fixed at init.
 
 ### Naming
 
-- [ ] Generate the session name from its content with a single LLM call
+- [x] Generate the session name from its content with a single LLM call
   producing a short kebab-case slug plus a one-line title, prefixed with the
   session's start timestamp for sortability:
   `2026-09-04T14-32-sqlite-wal-and-write-locks`.
-- [ ] Fold naming into the extraction pass rather than adding a second LLM call.
+- [x] **Superseded** by design decision 1 in
+  [requirements.md](2026-09-04-session-management/requirements.md): naming is
+  its own small LLM call, so that `/save` can name a session without extracting
+  memories from a conversation that is not over. The original item: ~~Fold
+  naming into the extraction pass rather than adding a second LLM call.~~
   Extraction (`pa.memory.extraction`) already reads the whole conversation at
   exactly the moment a session ends and already produces a title and summary
   for its ephemeral/journal record — naming is one more field in that response,
   not a separate round trip.
-- [ ] Deterministic fallback when the LLM is unavailable or the conversation is
+- [x] Deterministic fallback when the LLM is unavailable or the conversation is
   too short to name: timestamp plus the first few words of the opening user
   message. A session must always end up saved; naming failure degrades the
   name, never the durability.
-- [ ] Collision handling on rename — same slug, same minute — and slug
+- [x] Collision handling on rename — same slug, same minute — and slug
   sanitation (length cap, filesystem-safe characters, no leading dot, which
   would collide with the provisional prefix).
 
 ### Commands
 
-- [ ] `/save [name]` — end the current session's provisional state and rename it
+- [x] `/save [name]` — end the current session's provisional state and rename it
   now, with an optional explicit name overriding generation. The session stays
   active and keeps appending afterwards; `/save` is a checkpoint, not a close.
-- [ ] `/load` — open the Phase 7 selector overlay over saved sessions, reusing
+  On a session already saved, `/save <name>` renames it.
+- [x] `/load` — open the Phase 7 selector overlay over saved sessions, reusing
   `pa.ui.selector.state` through a new `pa.ui.selector.sources/session-source`
   rather than forking the overlay, exactly as MCP resources did in Phase 9.
-- [ ] `/load <name>` — non-interactive form, matching how the other commands
+- [x] `/load <name>` — non-interactive form, matching how the other commands
   behave with an argument.
-- [ ] Loading a session: save the current one first, replay the target's
+- [x] Loading a session: save the current one first, replay the target's
   `events.edn` through `pa.runtime.replay/replay` into `:conversation`, and
   switch `:storage/events` to append there. New events extend the loaded
-  session — resuming, not copying.
-- [ ] `/sessions` — list saved sessions with title, date, and message count,
+  session — resuming, not copying. As built, the switch is immediate and the
+  outgoing session is extracted, named and saved in the background, so changing
+  sessions does not wait on two LLM calls; an exit waits for it instead.
+- [x] `/sessions` — list saved sessions with title, date, and message count,
   straight from the `session.edn` sidecars.
-- [ ] `/new` — end the current session and start a fresh one without leaving the
+- [x] `/new` — end the current session and start a fresh one without leaving the
   client, since after `/load` there is otherwise no way back to a blank slate.
 
 ### Session lifecycle & extraction
 
-- [ ] Save on quit: the existing quit path (`:app/quit-requested` →
+- [x] Save on quit: the existing quit path (`:app/quit-requested` →
   `:extraction/run` with `:quit? true`) becomes the natural place to finalize —
-  extraction and naming are the same pass, and the rename happens on its
-  completion.
-- [ ] Keep the double-run guard: `/save` followed by quit must not extract
+  the rename happens on its completion. (Extraction and naming are two calls,
+  not one pass; see Naming.)
+- [x] Keep the double-run guard: `/save` followed by quit must not extract
   twice, and a session already named is renamed only if its name was
-  provisional.
-- [ ] Make extraction session-scoped rather than process-scoped: it reads the
+  provisional. As built, the guard is a count of extracted turns in
+  `session.edn`, so a resumed session extracts only what was added to it.
+- [x] Make extraction session-scoped rather than process-scoped: it reads the
   active session's events, not `:events/recent` or a global log. This is the
   item Phase 11 was going to approximate with a debounce, resolved here instead.
-- [ ] Add session provenance to extracted memories: `pa.memory.records` has no
+- [x] Add session provenance to extracted memories: `pa.memory.records` has no
   source field today, so a memory cannot be traced back to the conversation it
   came from. Add `:memory/session-id` and write it through the extraction path
   into the SQLite index (`pa.db.schema`, `pa.db.memory`), so "why does it
-  believe this?" has an answer.
+  believe this?" has an answer. This covers journal records; permanent facts in
+  `memory.md` are plain strings and carry no source.
 
 ### Runtime state
 
-- [ ] Add `:session/current` to `pa.state.db/initial-db` — id, title, path, and
+- [x] Add `:session/current` to `pa.state.db/initial-db` — id, title, path, and
   whether it is still provisional — with transitions in
   `pa.state.transitions` and a query in `pa.state.queries`. The UI needs it for
   the header, and Phase 11 needs it in the projected snapshot.
-- [ ] Show the active session in the TUI header (`pa.ui.view.layout`), beside
+- [x] Show the active session in the TUI header (`pa.ui.view.layout`), beside
   the model name. An unsaved session should look unsaved.
 
 ### Tests
 
-- [ ] Layout round-trip: append into a provisional session, save it, and
+- [x] Layout round-trip: append into a provisional session, save it, and
   `load-events` from the renamed directory returns the same events.
-- [ ] Lazy creation: connecting and dispatching non-user events creates no
+- [x] Lazy creation: connecting and dispatching non-user events creates no
   directory; the first `:user/message` creates exactly one.
-- [ ] `session.edn` round-trip, including `Instant` fields surviving as they do
+- [x] `session.edn` round-trip, including `Instant` fields surviving as they do
   in `events.edn`.
-- [ ] Naming: a fixture conversation produces a sanitized, timestamp-prefixed
+- [x] Naming: a fixture conversation produces a sanitized, timestamp-prefixed
   slug; an LLM failure falls back deterministically and still saves; a slug
   collision resolves without overwriting.
-- [ ] `/load` replays the target session into `:conversation` and subsequent
+- [x] `/load` replays the target session into `:conversation` and subsequent
   events append to that session's log, not the previous one.
-- [ ] `/load` saves the outgoing session first — no events are stranded in a
+- [x] `/load` saves the outgoing session first — no events are stranded in a
   provisional directory by switching away.
-- [ ] Extraction is session-scoped: two sessions in one process extract
+- [x] Extraction is session-scoped: two sessions in one process extract
   separately, and neither sees the other's events.
-- [ ] Memory provenance: an extracted memory carries `:memory/session-id` and
+- [x] Memory provenance: an extracted memory carries `:memory/session-id` and
   the SQLite row round-trips it.
-- [ ] Scheduler events touch no session log: with a session active, firing a
+- [x] Scheduler events touch no session log: with a session active, firing a
   reminder and advancing a task leave its `events.edn` byte-identical; with no
   session active, both still work and create no directory.
-- [ ] Crash recovery: a `.live-*` directory left behind is promoted to a named
+- [x] Crash recovery: a `.live-*` directory left behind is promoted to a named
   session on startup, using the same naming path a clean quit uses; two of them
   are promoted oldest-first; and a promoted session is not resumed as active.
-- [ ] Recovery skips a `.live-*` directory whose `events.edn` was modified
+- [x] Recovery skips a `.live-*` directory whose `events.edn` was modified
   moments ago, so a second process does not rename a session another process is
   still writing.
-- [ ] Naming shapes are unambiguous: a provisional directory never matches the
+- [x] Naming shapes are unambiguous: a provisional directory never matches the
   saved pattern and a saved one never matches the provisional pattern.
-- [ ] Quit path: quitting saves and names the session exactly once, and a
+- [x] Quit path: quitting saves and names the session exactly once, and a
   `/save` immediately before quit does not produce a second extraction.
 
 ---
@@ -2254,20 +2263,31 @@ semantics rather than plumbing. Quitting a client currently ends the process,
 and that exit is what triggers session extraction — by either of the two paths
 described under Wire protocol.
 
+Nothing scheduled writes to `:conversation`: reminders become notifications, and
+task and reflection events touch runtime state or memory files. With no client
+attached the active session therefore does not change, and scheduler events are
+written to no session log. A proactive assistant turn — the scheduler starting a
+conversation, or adding to one — would reopen this: it would need a session to
+write to, and a rule for when that session ends.
+
 - [ ] `/quit` and `Ctrl-C` in a client mean *detach*: the connection closes and
   the core keeps running. Shutdown is `ada stop` (or `launchctl`) only.
-- [ ] That leaves extraction with no *automatic* trigger — it hung off process
-  exit, and a daemon has no process end. It does have a session end, which is
-  what Phase 10 buys: extraction is already session-scoped and already runs on
-  `/save` and on session close. What remains is deciding whether last-client-
-  detach should close the active session at all, or leave it open for the next
-  client to resume. If it should, run the close behind a debounce (a reconnect
-  within a few minutes cancels the pending run), keep the double-run guard (now
-  core-private, per Runtime state shape), and force a close on `ada stop`. The
-  debounced path has to be correct with no client ever attached — not because
-  the scheduler advances the conversation, which Phase 10 established it does
-  not, but because a core that boots, promotes a crashed session, and is never
-  connected to must still end up in a consistent state.
+- [ ] Decide whether last-client-detach closes the active session or leaves it
+  open for the next client to resume. Extraction needs no trigger of its own:
+  Phase 10 made it part of closing a session, which `/load`, `/new` and quitting
+  all do (`/save` does not — it is a checkpoint and writes no memories). What the
+  daemon removes is one of those closes, the process exit, so a session nobody
+  switches away from would stay open and unextracted until `ada stop`.
+  If detach should close it, a reconnect within a few minutes should cancel that,
+  so a dropped connection does not end a conversation. That grace period is about
+  *when a session ends*, not a stand-in for a session boundary, and it changes
+  nothing about what extraction reads.
+- [ ] Decide whether crash recovery should extract memories. Today it names and
+  saves a recovered session without extracting, so those memories are only
+  written if the session is later loaded and closed again. A daemon that crashes
+  and restarts unattended makes that case more common.
+- [ ] `ada stop` closes the active session and waits for sessions still closing in
+  the background, as quitting does today.
 - [ ] Decide what `/load` and `/save` mean with two clients attached. Phase 10
   builds them single-client, where "swap the active session" is unambiguous;
   with N clients it is one client silently replacing everyone's conversation.
@@ -2329,8 +2349,8 @@ described under Wire protocol.
 - [ ] Autostart race: two clients starting concurrently end up attached to one
   core, and the loser waits rather than erroring.
 - [ ] Detach is not shutdown: a client disconnect leaves the dispatcher and
-  scheduler running, a reconnect inside the debounce window cancels the pending
-  extraction, and a scheduler-raised notification survives having no clients.
+  scheduler running, a reconnect inside the grace period cancels a pending session
+  close, and a scheduler-raised notification survives having no clients.
 
 ---
 

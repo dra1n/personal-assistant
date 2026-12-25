@@ -16,56 +16,56 @@ the roadmap agrees with the shipped code.
 
 ### Tests
 
-- [ ] Layout round-trip: append into a provisional session, save it, and `load-events`
+- [x] Layout round-trip: append into a provisional session, save it, and `load-events`
       from the renamed directory returns the same events.
-- [ ] Lazy creation: connecting and dispatching non-user events creates no directory; the
+- [x] Lazy creation: connecting and dispatching non-user events creates no directory; the
       first `:user/message` creates exactly one.
-- [ ] `session.edn` round-trip, including `Instant` fields surviving as they do in
+- [x] `session.edn` round-trip, including `Instant` fields surviving as they do in
       `events.edn`.
-- [ ] Naming — happy path: a fixture conversation produces a sanitized,
+- [x] Naming — happy path: a fixture conversation produces a sanitized,
       timestamp-prefixed slug.
-- [ ] Naming — degradation: an LLM failure falls back deterministically and the session
+- [x] Naming — degradation: an LLM failure falls back deterministically and the session
       is still saved.
-- [ ] Naming — collision: same slug, same minute resolves without overwriting either
+- [x] Naming — collision: same slug, same minute resolves without overwriting either
       directory.
-- [ ] Naming shapes are unambiguous: a provisional directory never matches the saved
+- [x] Naming shapes are unambiguous: a provisional directory never matches the saved
       pattern and a saved one never matches the provisional pattern.
-- [ ] `/load` replays the target session into `:conversation` and subsequent events append
+- [x] `/load` replays the target session into `:conversation` and subsequent events append
       to that session's log, not the previous one.
-- [ ] `/load` saves the outgoing session first — no events stranded in a provisional
+- [x] `/load` saves the outgoing session first — no events stranded in a provisional
       directory by switching away.
-- [ ] Extraction is session-scoped: two sessions in one process extract separately and
+- [x] Extraction is session-scoped: two sessions in one process extract separately and
       neither sees the other's events.
-- [ ] Memory provenance: an extracted memory carries `:memory/session-id` and the SQLite
+- [x] Memory provenance: an extracted memory carries `:memory/session-id` and the SQLite
       row round-trips it.
-- [ ] Scheduler events touch no session log: with a session active, firing a reminder and
+- [x] Scheduler events touch no session log: with a session active, firing a reminder and
       advancing a task leave its `events.edn` byte-identical; with no session active, both
       still work and create no directory.
-- [ ] Crash recovery: a `.live-*` directory left behind is promoted to a named session on
+- [x] Crash recovery: a `.live-*` directory left behind is promoted to a named session on
       startup, using the same naming path a clean quit uses.
-- [ ] Crash recovery: two `.live-*` directories are promoted oldest-first.
-- [ ] Crash recovery: a promoted session is not resumed as the active one.
-- [ ] Recovery skips a `.live-*` whose `events.edn` was modified moments ago, so a second
+- [x] Crash recovery: two `.live-*` directories are promoted oldest-first.
+- [x] Crash recovery: a promoted session is not resumed as the active one.
+- [x] Recovery skips a `.live-*` whose `events.edn` was modified moments ago, so a second
       process does not rename a session another is still writing.
-- [ ] Quit path: quitting saves and names the session exactly once, and a `/save`
+- [x] Quit path: quitting saves and names the session exactly once, and a `/save`
       immediately before quit does not produce a second extraction.
-- [ ] The pre-existing suite still passes in full — no regressions in storage, replay,
+- [x] The pre-existing suite still passes in full — no regressions in storage, replay,
       extraction, scheduler, commands, or UI namespaces.
 
 ### Behaviors
 
-- [ ] `/save` with no argument renames the provisional directory to a content-derived
+- [x] `/save` with no argument renames the provisional directory to a content-derived
       name and the session keeps appending afterwards.
-- [ ] `/save <name>` uses the given name, overriding generation.
-- [ ] `/save` writes no memories — it is a checkpoint, not a session end.
-- [ ] `/load` with no argument opens the Phase 7 selector overlay over saved sessions,
+- [x] `/save <name>` uses the given name, overriding generation.
+- [x] `/save` writes no memories — it is a checkpoint, not a session end.
+- [x] `/load` with no argument opens the Phase 7 selector overlay over saved sessions,
       driven by `pa.ui.selector.sources/session-source` (the overlay is not forked).
-- [ ] `/load <name>` works non-interactively, matching the other commands' argument form.
-- [ ] `/sessions` lists title, date, and message count for saved sessions.
-- [ ] `/new` ends the current session and leaves the client on a blank conversation.
-- [ ] The TUI header shows the active session beside the model name, and an unsaved
+- [x] `/load <name>` works non-interactively, matching the other commands' argument form.
+- [x] `/sessions` lists title, date, and message count for saved sessions.
+- [x] `/new` ends the current session and leaves the client on a blank conversation.
+- [x] The TUI header shows the active session beside the model name, and an unsaved
       session visibly reads as unsaved.
-- [ ] A session with no user messages leaves no directory behind at all.
+- [x] A session with no user messages leaves no directory behind at all.
 
 ### Integration
 
@@ -75,21 +75,21 @@ the roadmap agrees with the shipped code.
       confirm — every directory is correctly named and shaped, no `.live-*` remains, each
       `session.edn` matches its log's message count, and the replayed `:conversation`
       after `/load` matched what the earlier session actually said.
-- [ ] **Grep proof of no legacy path.** A search across `src/`, `test/`, `resources/`,
+- [x] **Grep proof of no legacy path.** A search across `src/`, `test/`, `resources/`,
       and `dev/` finds no reference to a single top-level `events/events.edn` — no
       existence check, no fallback, no warning, no cleanup. The session code path knows
       only about session directories.
-- [ ] **Phase 11 handoff.** `spec/roadmap.md` Phase 11 no longer proposes a debounce
+- [x] **Phase 11 handoff.** `spec/roadmap.md` Phase 11 no longer proposes a debounce
       window as a proxy for a session boundary, and no longer claims the scheduler can
       advance the conversation with nobody connected.
-- [ ] **Roadmap agrees with the code.** Phase 10's "fold naming into the extraction pass"
+- [x] **Roadmap agrees with the code.** Phase 10's "fold naming into the extraction pass"
       item is marked superseded, with a pointer to the split-naming decision in
       `requirements.md`.
-- [ ] `:storage/events` still hands `:append-event!` into the dispatcher ctx unchanged —
+- [x] `:storage/events` still hands `:append-event!` into the dispatcher ctx unchanged —
       no caller outside the session code had to learn about paths.
-- [ ] Replay through `pa.runtime.replay` still applies only `:db` and leaves the live
+- [x] Replay through `pa.runtime.replay` still applies only `:db` and leaves the live
       `db/db` atom untouched when loading a session.
-- [ ] The SQLite schema change for `:memory/session-id` applies cleanly to an existing
+- [x] The SQLite schema change for `:memory/session-id` applies cleanly to an existing
       index without losing rows.
 
 ## Merge criteria

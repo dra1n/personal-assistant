@@ -92,13 +92,13 @@ is marked **(deviates)** and is justified in `requirements.md` §Design decision
       name; an unsaved session must look unsaved.
 
 ### Group 7 — Tests
-- [ ] Layout round-trip: append into a provisional session, save it, `load-events` from
+- [x] Layout round-trip: append into a provisional session, save it, `load-events` from
       the renamed directory returns the same events.
-- [ ] Lazy creation: connecting and dispatching non-user events creates no directory; the
+- [x] Lazy creation: connecting and dispatching non-user events creates no directory; the
       first `:user/message` creates exactly one.
-- [ ] `session.edn` round-trip, including `Instant` fields surviving as they do in
+- [x] `session.edn` round-trip, including `Instant` fields surviving as they do in
       `events.edn`.
-- [ ] Naming: a fixture conversation produces a sanitized, timestamp-prefixed slug; an
+- [x] Naming: a fixture conversation produces a sanitized, timestamp-prefixed slug; an
       LLM failure falls back deterministically and still saves; a slug collision resolves
       without overwriting.
 - [x] `/load` replays the target session into `:conversation` and subsequent events append
@@ -109,25 +109,25 @@ is marked **(deviates)** and is justified in `requirements.md` §Design decision
       neither sees the other's events.
 - [x] Memory provenance: an extracted memory carries `:memory/session-id` and the SQLite
       row round-trips it.
-- [ ] Scheduler events touch no session log: with a session active, firing a reminder and
+- [x] Scheduler events touch no session log: with a session active, firing a reminder and
       advancing a task leave its `events.edn` byte-identical; with no session active, both
       still work and create no directory.
 - [x] Crash recovery: a `.live-*` directory is promoted on startup via the clean-quit
       naming path; two are promoted oldest-first; a promoted session is not resumed as
       active.
 - [x] Recovery skips a `.live-*` whose `events.edn` was modified moments ago.
-- [ ] Naming shapes are unambiguous: a provisional directory never matches the saved
+- [x] Naming shapes are unambiguous: a provisional directory never matches the saved
       pattern and a saved one never matches the provisional pattern.
 - [x] Quit path: quitting saves and names the session exactly once, and a `/save`
       immediately before quit does not produce a second extraction.
 
 ### Group 8 — Roadmap handoff to Phase 11
-- [ ] Correct the Phase 11 premise that "the scheduler can advance the conversation with
+- [x] Correct the Phase 11 premise that "the scheduler can advance the conversation with
       nobody connected" — nothing scheduled writes to `:conversation` today. Note that a
       proactive assistant turn is the change that would reopen the decision.
-- [ ] Replace Phase 11's debounce-window placeholder for extraction with session-scoped
+- [x] Replace Phase 11's debounce-window placeholder for extraction with session-scoped
       extraction, resolved here.
-- [ ] Mark Phase 10's naming item in `spec/roadmap.md` as superseded by the split-naming
+- [x] Mark Phase 10's naming item in `spec/roadmap.md` as superseded by the split-naming
       decision, so the roadmap and the shipped code agree.
 
 ## Notes
