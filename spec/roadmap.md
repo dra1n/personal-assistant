@@ -1821,7 +1821,7 @@ mutable at runtime rather than fixed at init.
   conversation with nobody connected" while doing this: nothing scheduled
   writes to `:conversation` today. If a proactive assistant turn is ever added,
   that is the change that reopens this decision, and it should say so.
-- [ ] The existing `<PA_HOME>/events/events.edn` is deleted by hand, once,
+- [x] The existing `<PA_HOME>/events/events.edn` is deleted by hand, once,
   outside the app. No migration, no import, and — the part that matters for the
   code — **no existence check anywhere**: nothing may probe for it, skip it,
   warn about it, or clean it up. A one-line compatibility check is exactly the

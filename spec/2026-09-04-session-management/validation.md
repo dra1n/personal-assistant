@@ -69,7 +69,7 @@ the roadmap agrees with the shipped code.
 
 ### Integration
 
-- [ ] **Dogfood run.** With the old `<PA_HOME>/events/events.edn` deleted by hand: start
+- [x] **Dogfood run.** With the old `<PA_HOME>/events/events.edn` deleted by hand: start
       the real app, hold a multi-turn conversation, `/save`, continue the conversation,
       `/load` a different session, `/new`, and quit. Then inspect `<PA_HOME>/events/` and
       confirm — every directory is correctly named and shaped, no `.live-*` remains, each
