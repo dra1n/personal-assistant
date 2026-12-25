@@ -300,3 +300,21 @@
         (if target
           (assoc merged :session/dir (str target))
           merged)))))
+
+(defn rename!
+  "Give an already saved session a new title and slug, keeping the timestamp its
+  directory name starts with. Returns the updated session value. Only ever a
+  person's decision: nothing automatic renames a saved session, which is what
+  lets save! run any number of times.
+
+  A slug it already has moves nothing, so repeating a name does not collide with
+  itself and gain a suffix."
+  [session title slug]
+  (let [current (dir-name session)
+        base    (str (re-find (re-pattern stamp-pattern) current) "-" slug)
+        renamed (assoc session :session/title title :session/slug slug)
+        target  (when-not (= base current)
+                  (rename-dir! (io/file (:session/dir session)) base))
+        renamed (cond-> renamed target (assoc :session/dir (str target)))]
+    (write-metadata! (:session/dir renamed) renamed)
+    renamed))

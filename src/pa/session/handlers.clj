@@ -49,12 +49,28 @@
                                                      (assoc :session/extracted-turns (:turn-count event)))
                                           :then    (:then event)}}))
 
+(defn- current-view
+  "What runtime state records about the active session."
+  [s]
+  (when s
+    (let [provisional? (session/provisional? s)]
+      {:id           (:session/id s)
+       :title        (or (:session/title s)
+                         (when-not provisional? (session/dir-name s)))
+       :path         (:session/dir s)
+       :provisional? provisional?})))
+
+(registry/reg-handler :session/opened
+                      (fn [{:keys [db event]}]
+                        {:db (tr/set-current-session db (current-view (:session event)))}))
+
 (registry/reg-handler :session/saved
                       (fn [{:keys [db event]}]
-                        (cond-> {:session/list {}}
-                          (:announce? event)
-                          (assoc :db (notify db event
-                                             (str "Saved as " (session/dir-name (:session event))))))))
+                        (let [s (:session event)]
+                          {:db (cond-> (tr/rename-current-session db (current-view s))
+                                 (:announce? event)
+                                 (notify event (str "Saved as " (session/dir-name s))))
+                           :session/list {}})))
 
 (registry/reg-handler :session/notice
                       (fn [{:keys [db event]}]
@@ -123,12 +139,14 @@
                       (fn [{:keys [db event]}]
                         (if (queries/turn-in-flight? db)
                           {:db (notify db event mid-turn-text)}
-                          {:db (tr/set-conversation db (:conversation event))
+                          {:db (-> db
+                                   (tr/set-conversation (:conversation event))
+                                   (tr/set-current-session (current-view (:session event))))
                            :session/switch {:session (:session event)}})))
 
 (registry/reg-handler :session/new-requested
                       (fn [{:keys [db event]}]
                         (if (queries/turn-in-flight? db)
                           {:db (notify db event mid-turn-text)}
-                          {:db (tr/clear-conversation db)
+                          {:db (-> db tr/clear-conversation (tr/set-current-session nil))
                            :session/switch {:session nil}})))

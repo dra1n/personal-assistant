@@ -53,6 +53,7 @@ is marked **(deviates)** and is justified in `requirements.md` §Design decision
 ### Group 4 — Commands
 - [x] `/save [name]` — rename the provisional session now, with an optional explicit name
       overriding generation. The session stays active and keeps appending. No extraction.
+      An explicit name also renames a session that is already saved; nothing automatic does.
 - [x] `pa.ui.selector.sources/session-source` — a new source over saved sessions, driven
       by `pa.ui.selector.state`. Do not fork the overlay.
 - [x] `/load` — open the selector overlay over that source.
@@ -84,10 +85,10 @@ is marked **(deviates)** and is justified in `requirements.md` §Design decision
       (`pa.db.schema` column + migration, `pa.db.memory` read/write).
 
 ### Group 6 — Runtime state & UI
-- [ ] Add `:session/current` to `pa.state.db/initial-db` — id, title, path, provisional?.
-- [ ] Transitions in `pa.state.transitions` for session created / renamed / switched.
-- [ ] Query in `pa.state.queries`.
-- [ ] Show the active session in the TUI header (`pa.ui.view.layout`) beside the model
+- [x] Add `:session/current` to `pa.state.db/initial-db` — id, title, path, provisional?.
+- [x] Transitions in `pa.state.transitions` for session created / renamed / switched.
+- [x] Query in `pa.state.queries`.
+- [x] Show the active session in the TUI header (`pa.ui.view.layout`) beside the model
       name; an unsaved session must look unsaved.
 
 ### Group 7 — Tests

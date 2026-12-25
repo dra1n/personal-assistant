@@ -47,7 +47,7 @@ otherwise have to approximate one with.
 
 **Commands**
 - `/save [name]` — rename the provisional session now; the session stays active and
-  keeps appending.
+  keeps appending. Given a name, it also renames a session that is already saved.
 - `/load` — Phase 7 selector overlay over saved sessions via a new
   `pa.ui.selector.sources/session-source`.
 - `/load <name>` — non-interactive form.
@@ -59,7 +59,7 @@ otherwise have to approximate one with.
 - Save on quit: the existing `:app/quit-requested` → `:extraction/run` path finalizes
   the session.
 - Double-run guard: `/save` followed by quit must not extract twice, and an
-  already-named session is not renamed again.
+  already-named session is not renamed again unless the person asks by name.
 - Extraction becomes session-scoped: it reads the active session's events, not
   `:events/recent` or a global log.
 - Session provenance on extracted memories: `:memory/session-id` written through

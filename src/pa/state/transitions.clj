@@ -54,6 +54,20 @@
 (defn end-turn [db]
   (assoc db :turn/in-flight? false))
 
+(defn set-current-session
+  "Record which session is active: one just created, one switched to, or nil when
+  none is open."
+  [db session]
+  (assoc db :session/current session))
+
+(defn rename-current-session
+  "Record a session's new name, title and path, if it is still the active one. A
+  session can finish saving after it was switched away from."
+  [db session]
+  (cond-> db
+    (and session (= (:id session) (get-in db [:session/current :id])))
+    (assoc :session/current session)))
+
 (defn add-closing [db id]
   (update db :sessions/closing (fnil conj #{}) id))
 

@@ -43,7 +43,7 @@
 
 (registry/reg-command
  {:command     "save"
-  :description "Name and save this session, and keep going"
+  :description "Save this session, or rename it, and keep going"
   :arg-spec    {:kind :free-text :placeholder "[name]"}
   :->event     (fn [args] {:event/type :session/save-requested
                            :name       (not-empty (str/trim (:text args)))})})

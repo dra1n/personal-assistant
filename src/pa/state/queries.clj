@@ -14,6 +14,12 @@
   [db]
   (:conversation db))
 
+(defn current-session
+  "The active session as {:id :title :path :provisional?}, or nil when none is
+  open yet."
+  [db]
+  (:session/current db))
+
 (defn turn-in-flight?
   "Is the assistant still working on a turn?"
   [db]

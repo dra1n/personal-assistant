@@ -121,12 +121,55 @@
   (say! "more")
   (testing "the session stays open and keeps appending to the renamed log"
     (is (= ["hello" "ok" "more" "ok"] (said) (logged (:session/dir (current))))))
-  (testing "saving again does not rename"
-    (command! "save" "other")
+  (testing "saving again without a name does not rename"
+    (command! "save" "")
     (is (noticed? "Already saved"))
     (is (str/ends-with? (session/dir-name (current)) "-my-name"))
     (is (= 4 (:session/message-count (session/read-metadata (:session/dir (current)))))))
   (is (empty? @(:extractions *llm*)) "a checkpoint writes no memories"))
+
+(deftest save-with-a-name-renames-a-saved-session
+  (say! "hello")
+  (command! "save" "first name")
+  (is (noticed? "-first-name"))
+  (let [before (current)
+        named? (fn [title] (eventually #(= title (:title (queries/current-session (db/current-db))))))]
+    (command! "save" "Second Name")
+    (is (named? "Second Name"))
+    (is (str/ends-with? (session/dir-name (current)) "-second-name"))
+    (is (= (session/timestamp (:session/created-at before))
+           (subs (session/dir-name (current)) 0 16)))
+    (is (= (:session/id before) (:session/id (current))) "so its memories still point at it")
+    (testing "a name it already has does not collide with itself"
+      (command! "save" "second name")
+      (is (named? "second name"))
+      (is (str/ends-with? (session/dir-name (current)) "-second-name")))
+    (testing "a name another session has gets a suffix"
+      (saved-session! (str (subs (session/dir-name (current)) 0 16) "-taken") earlier)
+      (command! "save" "taken")
+      (is (named? "taken"))
+      (is (str/ends-with? (session/dir-name (current)) "-taken-2")))
+    (command! "save" "!!!")
+    (is (noticed? "Cannot make a session name"))
+    (say! "more")
+    (is (= ["hello" "ok" "more" "ok"] (logged (:session/dir (current)))))
+    (is (= 2 (count (session/saved-dirs *root*))))
+    (*dispatch!* {:event/type :app/quit-requested})
+    (is (eventually #(:app/quit-ready? (db/current-db))))
+    (is (= "taken" (:session/title (session/read-metadata (:session/dir (current)))))
+        "quitting leaves the chosen name alone")))
+
+(deftest a-slow-generated-name-does-not-replace-a-chosen-one
+  (say! "hello")
+  (let [gate (promise)]
+    (reset! (:name-gate *llm*) gate)
+    (command! "save" "")
+    (command! "save" "Mine")
+    (is (noticed? "-mine"))
+    (deliver gate :go)
+    (is (eventually #(= 2 (count (notices)))))
+    (is (= "Mine" (:session/title (current)) (:session/title (session/read-metadata (:session/dir (current))))))
+    (is (str/ends-with? (session/dir-name (current)) "-mine"))))
 
 (deftest save-with-nothing-said
   (command! "save" "")
@@ -329,3 +372,35 @@
   (.delete (io/file (session/events-path (:session/dir (current)))))
   (delete-tree! (io/file (:session/dir (current))))
   (quit!))
+
+;; --- :session/current -------------------------------------------------------
+
+(defn- shown [] (queries/current-session (db/current-db)))
+
+(deftest state-follows-the-active-session
+  (saved-session! "2026-09-04T14-32-old-topic" earlier)
+  (is (nil? (shown)) "nothing is open before the first message")
+  (say! "hello")
+  (is (eventually shown))
+  (is (= {:id (:session/id (current)) :title nil :path (:session/dir (current)) :provisional? true}
+         (shown)))
+  (command! "save" "My Name")
+  (is (eventually #(= "My Name" (:title (shown)))))
+  (is (false? (:provisional? (shown))))
+  (is (= (:session/dir (current)) (:path (shown))) "the path follows the rename")
+  (command! "load" "old-topic")
+  (is (eventually #(= "Earlier" (:title (shown)))))
+  (command! "new" "")
+  (is (eventually #(nil? (shown)))))
+
+(deftest a-session-saved-after-it-was-left-does-not-take-over-the-header
+  (say! "first")
+  (let [gate (promise)]
+    (reset! (:name-gate *llm*) gate)
+    (command! "new" "")
+    (is (eventually #(nil? (shown))))
+    (say! "second")
+    (deliver gate :go)
+    (is (eventually #(seq (queries/saved-sessions (db/current-db)))))
+    (is (:provisional? (shown)))
+    (is (= (:session/id (current)) (:id (shown))))))

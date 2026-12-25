@@ -17,6 +17,10 @@
    ;; Between a user message and the final assistant response. Switching sessions
    ;; is refused meanwhile, so a late reply cannot land in the wrong log.
    :turn/in-flight?   false
+   ;; The session events are being stored in, as {:id :title :path :provisional?},
+   ;; or nil before the first message. A projection of :storage/events' active
+   ;; session, which stays the authority on where events go.
+   :session/current   nil
    :sessions/saved    []
    ;; Sessions switched away from whose memories and name are still being
    ;; produced, and the exits waiting for them.

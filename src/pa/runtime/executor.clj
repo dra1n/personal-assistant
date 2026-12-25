@@ -87,10 +87,17 @@
 ;;
 ;; params: the event map to persist.
 ;; ctx must contain :store-event! fn supplied by :storage/events component.
+;;
+;; The store opens a session when an event arrives and there is none, so this is
+;; the only place that can tell runtime state one now exists.
 
-(defmethod execute-effect :event/store [_ event {:keys [store-event!]}]
+(defmethod execute-effect :event/store [_ event {:keys [store-event! current-session dispatch!]}]
   (if store-event!
-    (store-event! event)
+    (let [active (or current-session (constantly nil))
+          open?  (some? (active))]
+      (store-event! event)
+      (when-let [opened (and (not open?) (active))]
+        (dispatch! {:event/type :session/opened :session opened})))
     (log/warn ":event/store called but no :store-event! in ctx — is :storage/events wired?")))
 
 ;; --- :memory/write ------------------------------------------------------
@@ -391,6 +398,9 @@
 ;; have moved on since naming began — all but how much has been extracted, which
 ;; only the session handed in knows.
 ;;
+;; The name is only applied to a :session that is still unsaved. By the time a
+;; background naming finishes, the person may have named the session themselves.
+;;
 ;; A directory that is gone was already saved under another name, by a second
 ;; naming of the same session that finished first.
 ;;
@@ -415,12 +425,15 @@
                   {:session/dir (:session/dir to-save)})
 
         :else
-        (let [saved (session/save! to-save (cond-> {:session/title title
-                                                    :session/slug  slug}
-                                             ended-at (assoc :session/ended-at ended-at)))]
+        (let [named? (and target (not (session/provisional? to-save)))
+              saved  (session/save! to-save (cond-> (if named?
+                                                      {}
+                                                      {:session/title title
+                                                       :session/slug  slug})
+                                              ended-at (assoc :session/ended-at ended-at)))]
           (when (and switch-session! active?) (switch-session! saved))
           (log/info "session saved" {:session/dir   (:session/dir saved)
-                                     :session/title title})
+                                     :session/title (:session/title saved)})
           (when dispatch!
             (dispatch! {:event/type :session/saved :session saved :announce? announce?})))))
     (catch Exception e

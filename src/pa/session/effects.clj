@@ -8,6 +8,7 @@
   (:require [clojure.string :as str]
             [pa.runtime.executor :as executor]
             [pa.runtime.replay :as replay]
+            [pa.session.naming :as naming]
             [pa.storage.events :as events]
             [pa.storage.session :as session]
             [taoensso.timbre :as log])
@@ -136,9 +137,7 @@
                             (log/error e "could not read session" {:session/dir (:session/dir s)})))]
         (executor/execute-effect :session/name (assoc params :turns turns) ctx)
         (dispatch! then))
-      (executor/execute-effect :session/save
-                               (assoc params :title (:session/title s) :slug (:session/slug s))
-                               ctx))))
+      (executor/execute-effect :session/save params ctx))))
 
 (defmethod executor/execute-effect :session/switch
   [_ {target :session} {:keys [current-session switch-session! dispatch!] :as ctx}]
@@ -169,7 +168,20 @@
                                {:session s :turns (logged-turns s) :name name :announce? true}
                                ctx)
 
-      ;; A saved session keeps its name; its sidecar still catches up.
+      (and name (not (naming/sanitize-slug name)))
+      (notice! dispatch! (str "Cannot make a session name out of " (pr-str name)))
+
+      ;; Asked for by name, so rename it. Without one a saved session keeps the
+      ;; name it has, and only its sidecar catches up.
+      name
+      (try
+        (let [renamed (session/rename! s name (naming/sanitize-slug name))]
+          (switch-session! renamed)
+          (dispatch! {:event/type :session/saved :session renamed :announce? true}))
+        (catch Exception e
+          (log/warn e "could not rename session" {:session/dir (:session/dir s)})
+          (notice! dispatch! (str "Could not rename to " (pr-str name)))))
+
       :else
       (do (switch-session! (session/save! s {}))
           (executor/execute-effect :session/list {} ctx)
