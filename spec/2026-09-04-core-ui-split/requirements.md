@@ -19,10 +19,9 @@ honest.
 
 - **Process-lifetime hygiene** — cap `:events/recent` (`pa.runtime.dispatcher/process-event!`)
   and `pa.state.db/trace-log`, both unbounded `conj` sites that are harmless in a
-  session-scoped process and a leak in one that runs for a month. Restore `:conversation` at
-  startup by replaying the *active session's* `pa.storage.events/load-events` through
-  `pa.runtime.replay/replay` — Phase 10 makes "which log" a real question — and bound it in
-  memory. Audit the scheduler's `ig/init-key` catch-up and 24h/7d heartbeat
+  session-scoped process and a leak in one that runs for a month. Decide what a restarted
+  core shows (see Open decisions: after Phase 10 there is no active session to restore), and
+  bound `:conversation` in memory. Audit the scheduler's `ig/init-key` catch-up and 24h/7d heartbeat
   cadence for session-start assumptions, and the Timbre file appender for rotation.
 - **Runtime state shape** — rename `:ui/notifications` → `:notifications/pending` and
   `:ui/history` → `:history/entries` (`pa.state.db`, `pa.state.transitions`,
@@ -39,7 +38,8 @@ honest.
   validation, and an allowlist of client-originable event types. Four message kinds
   (`:event`, `:op` client→core; `:state`, `:stream`, `:reply` core→client). Ops:
   `:session/hello`, `:commands/list`, `:history/page`, `:mcp/resources`, `:session/extract`.
-  Server-side slash-command parsing. Reconnect/resync via `:db/rev`. A documented
+  Server-side slash-command parsing, with one client event carrying the raw submitted text.
+  Reconnect/resync via `:db/rev`. A documented
   optimistic-echo rule.
 - **Transport & daemon** — http-kit WebSocket server as an Integrant component bound to
   loopback, one transit-encoded message per frame; shared secret from `<PA_HOME>/config.edn`
@@ -52,8 +52,9 @@ honest.
   writing a launchd LaunchAgent; uberjar (or precomputed classpath) packaging so a
   `KeepAlive` job does not re-resolve deps from a working tree on every restart.
 - **Detach vs. shutdown** — `/quit` and `Ctrl-C` detach; shutdown is `ada stop` or
-  `launchctl` only. Extraction moves to a `:session/extract` op, run on last-client-detach
-  behind a debounce and forced on `ada stop`.
+  `launchctl` only. Phase 10 already closes a session — extract, name, save — on `/load`,
+  `/new`, exit and crash recovery; this phase decides whether the last client leaving is
+  another such close, after a grace period, and makes `ada stop` wait for closes in progress.
 - **Module split** — `core/`, `ui-tui/`, `app-tui/` via `tools.deps` `:local/root`;
   `resources/system.edn` split into a core fragment plus a per-app overlay; TUI converted to
   a protocol client; an in-process mode preserved for REPL development.
@@ -119,6 +120,7 @@ honest.
    `:runtime/db-updated` branch quits the charm program the moment a snapshot carries it, so
    with two clients attached, one quitting tears the other down. It becomes the reply to a
    `:session/extract` op, with core-side idempotency kept as a private guard clients never see.
+   Whether that op is still needed is an open decision below.
 10. **Slash-command parsing is server-side.** `pa.ui.app` currently calls `command-event` and
    constructs `:command/rejected` itself (`pa.commands.parse` + `pa.commands.registry`), so
    every new UI would reimplement it. Clients send raw text; the core answers with an event.
@@ -150,14 +152,86 @@ and recorded here before the code that depends on them is written.
   in-process-mode question seen from the other side; answer both at once or the REPL and the
   app drift apart.
 - **Whether last-client-detach should close the active session.** Phase 10 already answers
-  the harder half of this — extraction is session-scoped and runs on `/save` and on session
-  close, so the debounce window is no longer standing in for a missing session boundary. What
-  is left is a policy call: does the last client leaving end the session, or does it stay open
-  for the next client to resume? If it ends it, the close runs behind a debounce that a
-  reconnect cancels, and `ada stop` forces it.
+  the harder half of this — extraction is part of closing a session (`/load`, `/new`, exit,
+  crash recovery; not `/save`, which writes no memories), so no timer stands in for a session
+  boundary. What is left is a policy call: does the last client leaving end the session, or
+  does it stay open for the next client to resume? If it ends it, the close waits out a grace
+  period that a reconnect cancels, and `ada stop` forces it. If it stays open, a session
+  nobody switches away from is not extracted until `ada stop`.
+- **What a restarted core shows.** The roadmap says to replay the active session, but there is
+  none to replay: a clean stop closes it, and crash recovery closes it too, on purpose, so a
+  crash loop cannot reopen the same session every boot (Phase 10 design decision 6). The
+  choice is an empty conversation with `/load` one step away, or reopening the most recent
+  saved session. *Recommended: start empty*, which is what Phase 10 already does and keeps
+  that decision intact.
+- **Whether `:session/extract` is still an op.** It was specified when quitting a client was
+  what triggered extraction. With quit meaning detach and Phase 10 closing sessions itself, no
+  client needs to ask for one; only `ada stop` waits, and it stops the process rather than
+  calling an op. *Recommended: drop it*, along with its tests, unless the detach decision
+  needs it. The names also collide: Phase 10 uses `:session/*` for conversations, while
+  `:session/hello` is about a connection. *Recommended: `:client/hello`.*
+- **What `ui-tui` may depend on in core.** Client and core are separate processes, but the TUI
+  requires pure core namespaces today: `pa.state.queries`, `pa.state.db`,
+  `pa.commands.{args,parse,registry}`, `pa.storage.session/dir-name` and
+  `pa.tools.mcp/resource-label`. Either `ui-tui` depends on `core/` as a library, which pulls
+  SQLite and the rest into the client's classpath, or the shared pure parts get a small module
+  of their own. Decision 5 only settles the other direction.
+- **How a saved session continued before a crash gets extracted.** Recovery only looks at
+  unsaved `.live-*` directories, so turns added to a saved session since its last close wait
+  until it is next loaded and closed (roadmap, Detach vs. shutdown).
 - **What `/load` and `/save` mean with two clients attached.** Phase 10 builds them
   single-client. With N clients, `/load` is one client replacing everyone's conversation —
   either broadcast loudly as a state push, or promoted into an op the others must follow.
+  `/clear`, `/new`, and the output of `/help` and `/sessions` are shared in the same way,
+  because they all change `:conversation`. Two facts help: switching is already refused while
+  a turn is in flight, whichever client asks, and the outgoing session is saved, not lost.
+
+## Findings from the Phase 10 code
+
+Checked against `main` at b0764ae, after Phase 10 merged. Each one contradicts or completes
+something this spec assumed when it was written.
+
+- **The db can hold promises.** `:app/exits-waiting` keeps whole shutdown events, including
+  their `:done` promise, which transit cannot encode. `project-for-client` should therefore
+  list the keys clients get rather than the ones they do not, so a key added later is private
+  until someone decides otherwise. What the TUI reads today: `:conversation`,
+  `:session/current`, `:sessions/saved` (the `/load` picker), `:identity`, `:settings`,
+  notifications and history.
+- **`:command/*` is not an allowlist.** Slash commands produce `:memory/note`,
+  `:settings/set`, `:conversation/clear` and `:session/{save,load,list,new}-requested`; only
+  `/help` produces a `:command/*` event. With parsing on the server, clients should not send
+  any of these. They send one raw-text event, and the core decides whether it is a command or
+  a `:user/message`.
+- **`:commands/list` must return data.** Registry entries carry a `:->event` function. The
+  selector and the argument hints also need each command's `:arg-spec`.
+- **`:notification/dismiss` has a handler but nothing in the UI sends it**; `^X` sends
+  `:notifications/clear`. The dismiss tests need it on the allowlist too.
+- **There is no `/quit` command.** Quitting is `Ctrl-C` only, so `/quit` has to be added, and
+  handled in the client, since it no longer means anything to the core.
+- **The recovery guard misfires under `KeepAlive`.** Recovery skips a session written to in the
+  last five minutes, in case another process still has it open. launchd restarts a crashed core
+  within seconds, so the session that just crashed is always skipped, and waits for the *next*
+  restart, perhaps weeks later. The single-instance lock replaces the guard; delete
+  `recency-guard-ms` in `pa.session.recovery` when it lands.
+- **launchd may kill the core mid-shutdown.** Stopping extracts and names the open session and
+  waits up to 120 s. launchd sends SIGKILL after `ExitTimeOut`, so the LaunchAgent has to set
+  it higher than that.
+- **`pa.runtime.dispatcher/ig/halt-key!` reads `:app/quit-ready?`** to avoid extracting twice.
+  Removing the key from the db needs a replacement for that check.
+- **Trimming `:conversation` changes what the model sees.** The prompt is built from it
+  (`pa.llm.prompt`). Extraction and naming are safe, because they read the session's log.
+- **Overdue repeating tasks fire once per missed interval.** `advance-task!` adds a single
+  interval, so a daily task 30 days late fires 31 times, one per one-minute tick. This is the
+  answer to half of the scheduler audit, and it also applies after a laptop sleeps.
+- **The log file never rotates.** `pa.logging` uses a plain `spit-appender`. This is the answer
+  to the logging audit.
+- **Core requires the UI in one place.** `pa.system` requires `pa.ui.core`; `pa.core` also
+  reads the `:pa.ui/terminal` component. Nothing else in core depends on the UI.
+- **transit-clj and http-kit are already on the classpath**, but only through Portal. Both need
+  to be declared in `core/deps.edn`.
+- **`Instant` does not survive transit by default**, and session dates read from `session.edn`
+  are `java.util.Date` while live ones are `Instant`. The protocol needs a handler for
+  `Instant` and should settle on one type.
 
 ## Context
 
@@ -169,7 +243,7 @@ and recorded here before the code that depends on them is written.
   `log/merge-config!` are both fine for exactly one consumer and wrong for N — each
   connection would re-register and fight the others. Portal (`pa.observability`) stays a
   legitimate second `tap>` consumer and must not lose the feed.
-- **Phase 10 (Session Management) lands first, and subtracts work from this phase.** Sessions
+- **Phase 10 (Session Management) has landed, and subtracts work from this phase.** Sessions
   give extraction a real boundary instead of the debounce proxy this spec originally carried
   as an open question, and they bound `:conversation` growth by making a session a unit that
   ends rather than a month of accumulated history. They also add one obligation: `/load` and
