@@ -63,11 +63,11 @@
     (is (= "not-a-slug" (:slug (naming/parse-response
                                 "{\"title\":\"T\",\"slug\":\"Not A Slug!\"}"))))
     (is (= "hidden" (:slug (naming/parse-response
-                             "{\"title\":\"T\",\"slug\":\".hidden\"}"))))))
+                            "{\"title\":\"T\",\"slug\":\".hidden\"}"))))))
 
 (deftest parse-response-invents-a-title-when-only-the-slug-is-usable
   (is (= "sqlite wal" (:title (naming/parse-response
-                                "{\"slug\":\"sqlite-wal\"}")))))
+                               "{\"slug\":\"sqlite-wal\"}")))))
 
 (deftest parse-response-returns-nil-on-anything-unusable
   (testing "nil is the signal to fall back — a bad response never leaves a
