@@ -163,6 +163,29 @@
     (is (table-exists? *ds* "memories"))
     (is (table-exists? *ds* "memories_fts"))))
 
+(deftest session-id-round-trips
+  (write-and-index! (make-record {:memory/title "From a session" :memory/session-id "s-1"}))
+  (write-and-index! (make-record {:memory/title "A note"}))
+  (let [by-title (into {} (map (juxt :memory/title identity)) (db-memory/recent *ds* 10))]
+    (is (= "s-1" (:memory/session-id (by-title "From a session"))))
+    (is (not (contains? (by-title "A note") :memory/session-id))))
+  (testing "and survives a rebuild, because the Markdown file carries it too"
+    (indexer/rebuild-memory-index! *ds* *tmp-root*)
+    (is (= #{"s-1" nil} (set (map :memory/session-id (db-memory/recent *ds* 10)))))))
+
+(deftest init-upgrades-an-index-from-before-sessions
+  (let [ds (jdbc/get-datasource (str "jdbc:sqlite:" *tmp-root* "/sqlite/old.db"))]
+    (jdbc/execute! ds ["CREATE TABLE memories (
+                          id TEXT PRIMARY KEY, path TEXT NOT NULL, type TEXT NOT NULL,
+                          title TEXT NOT NULL, summary TEXT NOT NULL,
+                          tags TEXT NOT NULL DEFAULT '[]', created_at INTEGER NOT NULL)"])
+    (jdbc/execute! ds ["INSERT INTO memories VALUES ('old', '/p', 'fact', 'Old', 'Kept', '[]', 1)"])
+    (schema/init! ds)
+    (schema/init! ds)
+    (is (= ["Kept"] (map :memory/summary (db-memory/recent ds 10))))
+    (db-memory/index! ds (assoc (make-record {:memory/session-id "s-2"}) :memory/path "/p"))
+    (is (= [nil "s-2"] (sort (map :memory/session-id (db-memory/recent ds 10)))))))
+
 (deftest created-at-round-trips-as-instant
   (testing "created_at is stored as epoch ms and returned as Instant"
     (let [r         (write-and-index! (make-record {}))

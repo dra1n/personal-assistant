@@ -1,5 +1,6 @@
 (ns pa.ui.view-test
-  (:require [charm.components.viewport :as vp]
+  (:require [charm.ansi.width :as ansi]
+            [charm.components.viewport :as vp]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [pa.ui.view :as view]
@@ -58,6 +59,27 @@
           without    (view/view {:width 60 :height 24 :db {:conversation []}})]
       (is (str/includes? with-model "· gpt-5") "model name shown after the wordmark")
       (is (not (str/includes? without "· gpt-5")) "nothing shown when the model is unknown"))))
+
+(deftest header-shows-the-active-session
+  (let [header (fn [width session]
+                 (->> (view/view {:width width :height 24 :llm-model "gpt-5"
+                                  :motd-fallback "a rather long tip that needs cutting"
+                                  :db {:conversation [] :session/current session}})
+                      str/split-lines (take 3) (mapv ansi/strip-ansi)))
+        saved  {:id 1 :title "SQLite WAL and write locks" :provisional? false}]
+    (is (str/includes? (second (header 100 saved)) "gpt-5 · SQLite WAL and write locks"))
+    (testing "an unsaved session says so, whatever title it may carry"
+      (is (str/includes? (second (header 100 (assoc saved :provisional? true))) "gpt-5 · unsaved")))
+    (testing "nothing is shown before a session exists"
+      (is (not (str/includes? (second (header 100 nil)) "unsaved"))))
+    (testing "the box stays square at any width, including with wide characters"
+      (doseq [width   [40 54 60 80 120]
+              session [nil saved
+                       (assoc saved :provisional? true)
+                       (assoc saved :title "数据库的预写日志与写锁讨论记录以及更多内容在这里")
+                       (assoc saved :title "line\nbreak")]]
+        (let [lines (header width session)]
+          (is (apply = (map ansi/string-width lines)) (str width " " (:title session))))))))
 
 (deftest conversation-renders-tool-call-turn
   (testing "an assistant turn that only calls a tool shows the call, not an empty bubble"

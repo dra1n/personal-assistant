@@ -23,6 +23,10 @@
   (let [cfg (-> (config/system-config)
                 (dissoc :pa.observability/portal)     ; skip Portal in CI
                 (dissoc :pa.ui/terminal)              ; skip TTY output in CI
+                ;; This config points at the developer's real PA_HOME, so
+                ;; recovery would send their unsaved sessions to the LLM and
+                ;; rename them. Covered in pa.session.recovery-test instead.
+                (dissoc :pa.session/recovery)
                 ;; Blank the server list rather than dropping :mcp/registry,
                 ;; which the dispatcher refs: the real component still starts
                 ;; and halts, it just has nothing to spawn. Without this the

@@ -262,17 +262,44 @@
 ;; the left and the message-of-the-day (user's `motd`, else the session's
 ;; fallback tip) on the right of one row. The border is hand-drawn and dimmed
 ;; (dim-glyph) to match the faint MOTD.
+;;
+;; The session sits beside the model. Its title is written by a model from
+;; whatever was discussed, so it is measured in display cells — a wide character
+;; counted as one would push the hand-drawn border out of line.
+(def ^:private session-max-width 40)
+(def ^:private motd-min-width 12)
+
+(defn- session-label
+  "The header's {:text :unsaved?} for the active session, cut to fit width, or nil
+  when none is open or there is no room to say anything useful."
+  [db width]
+  (when-let [{:keys [title provisional?]} (queries/current-session db)]
+    (let [width (min width session-max-width)]
+      (when (>= width (count "unsaved"))
+        {:text     (if provisional?
+                     "unsaved"
+                     (style/truncate (str/replace (str title) #"\s+" " ") width :tail "…"))
+         :unsaved? provisional?}))))
+
 (defn- header [model]
   (let [iw       (layout/inner-width model)
         tw       (layout/text-width model)
         wordmark "Personal Assistant"
         llm      (:llm-model model)
-        left-len (cond-> (+ 2 (count wordmark))          ; ✦ + space + wordmark
+        base-len (cond-> (+ 2 (count wordmark))          ; ✦ + space + wordmark
                    llm (+ 3 (count llm)))                ; + space + "· " + model
+        session  (session-label (:db model) (- tw base-len 3 motd-min-width))
+        left-len (cond-> base-len
+                   session (+ 3 (style/string-width (:text session))))
         left     (str (style/styled "✦" :fg common/accent :bold true) " "
                       (style/styled wordmark :bold true)
                       (when llm
-                        (str " " (style/styled (str "· " llm) :faint true))))
+                        (str " " (style/styled (str "· " llm) :faint true)))
+                      (when-let [{:keys [text unsaved?]} session]
+                        (str " " (style/styled "·" :faint true) " "
+                             (if unsaved?
+                               (style/styled text :fg style/yellow)
+                               (style/styled text :faint true)))))
         raw      (or (queries/user-motd (:db model)) (:motd-fallback model) (first tips))
         motd     (style/truncate raw (max 1 (- tw left-len 1)) :tail "…")
         gap      (apply str (repeat (max 1 (- tw left-len (count motd))) " "))

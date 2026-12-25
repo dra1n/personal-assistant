@@ -42,6 +42,9 @@
         system-context {:config  config
                         :runtime {:dispatch!          dispatch!
                                   :store-event!       (:append-event! events)
+                                  :current-session    (:current events)
+                                  :switch-session!    (:switch! events)
+                                  :sessions-root      (:root events)
                                   :append-history!    (:append-entry! history)
                                   :write-memory!      (:write-memory! memory)
                                   :merge-wisdom!      (:merge-wisdom! memory)

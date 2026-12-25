@@ -17,6 +17,9 @@
                 "cognition/reflections"
                 "tasks/scheduled"
                 "tasks/completed"
+                ;; Sessions live in their own directories under events/, created
+                ;; lazily on the first user message — see pa.storage.session.
+                ;; Bootstrap creates only the parent.
                 "events"
                 "history"
                 "system"
@@ -52,11 +55,6 @@
     (when-not (.exists dest)
       (io/copy (io/input-stream (io/resource "templates/config.edn")) dest))))
 
-(defn- create-event-log! [root]
-  (let [f (io/file root "events" "events.edn")]
-    (when-not (.exists f)
-      (spit f ""))))
-
 (defn- create-history-log! [root]
   (let [f (io/file root "history" "history.edn")]
     (when-not (.exists f)
@@ -72,7 +70,6 @@
   (create-memory-templates! root)
   (create-system-templates! root)
   (create-config-template! root)
-  (create-event-log! root)
   (create-history-log! root))
 
 (defmethod ig/init-key :storage/fs [_ _]

@@ -187,7 +187,7 @@
   (let [m1 (type-str (fresh) "/")]
     (testing "typing / opens the overlay listing all registered commands"
       (is (sel-open? m1))
-      (is (= ["clear" "help" "markdown" "memory"] (match-names m1))))
+      (is (= ["clear" "help" "load" "markdown" "memory" "new" "save" "sessions"] (match-names m1))))
     (testing "/mar filters to markdown"
       (is (= ["markdown"] (match-names (type-str m1 "mar")))))))
 
@@ -207,6 +207,22 @@
       (is (= "/markdown " (:input done)) (str (name key) " completes the highlighted command"))
       (is (nil? c) "completion dispatches nothing")
       (is (not (sel-open? done)) "the overlay closes once completed"))))
+
+(deftest completing-load-opens-the-session-picker
+  (let [press   (fn [m k] (first (app/update-model m (msg/key-press k))))
+        picking (-> (fresh)
+                    (assoc :db {:sessions/saved [{:session/dir "/e/2026-09-05T10-00-newer"}
+                                                 {:session/dir "/e/2026-09-04T10-00-older"}]})
+                    (type-str "/")
+                    (press :down) (press :down)          ; clear, help, load
+                    (press :enter))]
+    (is (= "/load " (:input picking)))
+    (is (sel-open? picking))
+    (is (= 0 (get-in picking [:selector :selector/index]))
+        "the picker starts at the newest, not at the command list's highlight")
+    (let [picked (-> picking (press :down) (press :enter))]
+      (is (= "/load 2026-09-04T10-00-older " (:input picked)))
+      (is (not (sel-open? picked)) "so the next Enter submits"))))
 
 (deftest selector-esc-dismisses-without-touching-the-buffer
   (let [m             (type-str (fresh) "/mar")
