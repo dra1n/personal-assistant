@@ -12,6 +12,8 @@
             [pa.llm.provider :as provider]
             [pa.runtime.dispatcher]
             [pa.runtime.handlers]
+            [pa.scheduler.core]
+            [pa.scheduler.tasks :as tasks]
             [pa.session.effects :as effects]
             [pa.session.handlers]
             [pa.state.db :as db]
@@ -404,3 +406,55 @@
     (is (eventually #(seq (queries/saved-sessions (db/current-db)))))
     (is (:provisional? (shown)))
     (is (= (:session/id (current)) (:id (shown))))))
+
+;; --- What does not belong to a session --------------------------------------
+
+(defn- fire-reminders!
+  "Start a real scheduler with a one-shot and a repeating reminder overdue, and
+  wait until both have fired and been completed or advanced."
+  []
+  (let [home      (.getParent (io/file *root*))
+        due       (- (System/currentTimeMillis) 5000)
+        reminder  #(tasks/make-task (merge {:type :reminder/due :fire-at due} %))
+        once      (reminder {:payload {:text "stand up"}})
+        repeating (reminder {:payload {:text "drink water"} :interval-ms 3600000})
+        scheduled #(into {} (map (juxt :task/id :task/fire-at))
+                         (queries/scheduled-tasks (db/current-db)))]
+    (.mkdirs (io/file home "tasks" "scheduled"))
+    (run! #(tasks/write-task! home %) [once repeating])
+    (let [scheduler (ig/init-key :pa/scheduler {:fs         {:root home}
+                                                :dispatcher {:dispatch! *dispatch!*}
+                                                :tick-ch-fn (constantly (async/chan))})]
+      (try
+        (is (noticed? "stand up"))
+        (is (noticed? "drink water"))
+        (is (eventually #(let [fire-at (scheduled)]
+                           (and (not (contains? fire-at (:task/id once)))
+                                (= (+ due 3600000) (get fire-at (:task/id repeating))))))
+            "one completed, the other advanced")
+        (finally (ig/halt-key! :pa/scheduler scheduler))))))
+
+(deftest the-scheduler-does-not-write-to-the-open-session
+  (say! "hello")
+  (let [log (io/file (session/events-path (:session/dir (current))))]
+    (is (eventually #(= 2 (count (events/load-events (str log))))))
+    (let [before (slurp log)]
+      (fire-reminders!)
+      (is (= before (slurp log))))))
+
+(deftest nothing-but-a-message-opens-a-session
+  (fire-reminders!)
+  (command! "sessions" "")
+  (is (eventually #(= ["No saved sessions yet."] (said))))
+  (is (nil? (current)))
+  (is (empty? (.listFiles (io/file *root*))))
+  (say! "hello")
+  (is (= 1 (count (.listFiles (io/file *root*))))))
+
+(deftest a-session-the-model-cannot-name-is-still-saved
+  (reset! (:name-gate *llm*) (delay (throw (ex-info "naming is down" {}))))
+  (say! "how do write locks work")
+  (command! "save" "")
+  (is (eventually #(some-> (current) session/provisional? not)))
+  (is (str/includes? (session/dir-name (current)) "how-do-write-locks-work"))
+  (is (= ["how do write locks work" "ok"] (logged (:session/dir (current))))))

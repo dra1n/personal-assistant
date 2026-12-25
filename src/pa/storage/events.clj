@@ -76,7 +76,7 @@
 ;; :conversation and replaying them would duplicate task state that is already
 ;; durable in <PA_HOME>/tasks/.
 ;;
-;; Nothing here knows about the pre-session <PA_HOME>/events/events.edn. It is
+;; Nothing here knows about the single log that predates sessions. It is
 ;; deleted by hand, once, outside the app: no probe, no fallback, no warning, no
 ;; cleanup. Its memories were extracted into <PA_HOME>/memory/ and the SQLite
 ;; index long ago, and a compatibility check would outlive the file by years.

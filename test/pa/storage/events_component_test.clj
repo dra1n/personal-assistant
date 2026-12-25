@@ -81,10 +81,10 @@
       ((:append-event! *store*) e1)
       ((:append-event! *store*) e2)
       (let [before (events/load-events ((:path-fn *store*)))
-            live   (:session/dir ((:current *store*)))
-            saved  (str (io/file *root* "2026-09-04T14-32-before-the-rename"))]
-        (.renameTo (io/file live) (io/file saved))
-        (is (= before (events/load-events (session/events-path saved))))
+            live   ((:current *store*))
+            saved  (session/save! live {:session/slug "before-the-rename"})]
+        (is (not= (:session/dir live) (:session/dir saved)))
+        (is (= before (events/load-events (session/events-path (:session/dir saved)))))
         (is (= 2 (count before)))))))
 
 ;; ---------------------------------------------------------------------------
@@ -131,8 +131,8 @@
 ;; The guarantee is not a filter on the way in — it is that no scheduler handler
 ;; ever emits :event/store, so no scheduler event reaches :append-event! at all.
 ;; Assert it at the handlers, where it can actually be broken. The behavioural
-;; end of this (a live session's events.edn is byte-identical across a fired
-;; reminder) lands with the dispatcher tests.
+;; end of this, with a real scheduler and dispatcher, is in
+;; pa.session.commands-test.
 ;; ---------------------------------------------------------------------------
 
 (def ^:private scheduler-events

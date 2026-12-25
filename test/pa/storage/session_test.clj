@@ -26,9 +26,6 @@
 
 (use-fixtures :each with-tmp-root)
 
-(defn- dir-names [root]
-  (set (map #(.getName ^java.io.File %) (.listFiles (io/file root)))))
-
 ;; ---------------------------------------------------------------------------
 ;; Naming shapes — the directory name is the only discriminator, so the two
 ;; patterns must be disjoint in both directions.

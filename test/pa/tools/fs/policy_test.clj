@@ -164,7 +164,7 @@
       (is (policy/capable? p (at "workspace" "note.txt") :read))
       (is (policy/capable? p (at "workspace" "note.txt") :write))
       (testing "runtime state outside the workspace is not tool-writable"
-        (is (not (policy/capable? p (at "events" "events.edn") :write)))
+        (is (not (policy/capable? p (at "events" "2026-09-04T14-32-topic" "events.edn") :write)))
         (is (not (policy/capable? p (at "identity" "identity.md") :write)))
         (is (not (policy/capable? p (at "sqlite" "assistant.db") :write))))
       (is (not (policy/capable? p "/etc/passwd" :read))))))
