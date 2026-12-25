@@ -21,6 +21,18 @@
   (locking write-lock
     (spit path (str (pr-str event) "\n") :append true)))
 
+(defn terminate-log!
+  "End the log at path with a newline if a crash left it without one, so the next
+  append starts a line of its own instead of extending a half-written event."
+  [path]
+  (locking write-lock
+    (with-open [f (java.io.RandomAccessFile. (str path) "rw")]
+      (let [length (.length f)]
+        (when (pos? length)
+          (.seek f (dec length))
+          (when-not (= (int \newline) (.read f))
+            (.write f (int \newline))))))))
+
 (defn- parse-line
   "The event on one log line, or nil if it cannot be read. A crash mid-append
   leaves a truncated last line, and one lost event must not make the rest of

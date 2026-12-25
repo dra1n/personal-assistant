@@ -299,7 +299,12 @@
   [model]
   (let [source (sources/active model)]
     (if-let [row (selector/highlighted source (:selector model) (:input model))]
-      [(refresh-conversation (replace-token model source (str (:label row) " "))) nil]
+      ;; Completing "/load" opens the session picker, which must start at its own
+      ;; first row rather than wherever the command list's highlight was.
+      [(refresh-conversation (replace-token (assoc model :selector selector/initial)
+                                            source
+                                            (str (or (:insert row) (:label row)) " ")))
+       nil]
       [model nil])))
 
 (defn update-model [model message]

@@ -14,6 +14,10 @@
 
 (def initial-db
   {:conversation      []
+   ;; Between a user message and the final assistant response. Switching sessions
+   ;; is refused meanwhile, so a late reply cannot land in the wrong log.
+   :turn/in-flight?   false
+   :sessions/saved    []
    :tasks             {}
    :tasks/scheduled   []
    :memories          []

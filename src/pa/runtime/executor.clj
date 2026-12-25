@@ -1,5 +1,6 @@
 (ns pa.runtime.executor
   (:require [clojure.core.async :as async]
+            [clojure.java.io :as io]
             [pa.llm.provider :as provider]
             [pa.memory.consolidation :as consolidation]
             [pa.memory.extraction :as extraction]
@@ -330,9 +331,10 @@
 ;; --- :session/name ------------------------------------------------------
 ;;
 ;; params: {:turns <conversation vector> :name <explicit slug or nil>
-;;          :session <session value or nil> :ended-at <Instant or nil> :done <promise or nil>}
+;;          :session <session value or nil> :ended-at <Instant or nil>
+;;          :announce? <bool> :done <promise or nil>}
 ;;
-;; :session, :ended-at and :done are carried through untouched for :session/save.
+;; :session, :ended-at, :announce? and :done are carried through untouched for :session/save.
 ;;
 ;; Derives the name a session will be saved under and dispatches
 ;; :session/named. The impure hop is the LLM call; the rename it leads to is
@@ -345,10 +347,11 @@
 ;; A session must always end up saved, so there is no path here that dispatches
 ;; nothing. Naming failure degrades the name, never the durability.
 
-(defmethod execute-effect :session/name [_ {:keys [turns name session ended-at done]} {:keys [llm-provider dispatch!]}]
+(defmethod execute-effect :session/name [_ {:keys [turns name session ended-at announce? done]} {:keys [llm-provider dispatch!]}]
   (letfn [(finish [{:keys [title slug]}]
             (dispatch! {:event/type :session/named :title title :slug slug
-                        :session session :ended-at ended-at :done done}))]
+                        :session session :ended-at ended-at
+                        :announce? announce? :done done}))]
     (if-let [explicit (naming/sanitize-slug name)]
       (finish {:title (or (not-empty name) explicit) :slug explicit})
       (if (or (nil? llm-provider) (not (naming/nameable? turns)))
@@ -365,29 +368,47 @@
 ;; --- :session/save -------------------------------------------------------
 ;;
 ;; params: {:title <string> :slug <string> :session <session value or nil>
-;;          :ended-at <Instant or nil> :done <promise or nil>}
+;;          :ended-at <Instant or nil> :announce? <bool> :done <promise or nil>}
 ;; ctx must contain :current-session and :switch-session! from :storage/events.
 ;;
-;; Saves the active session unless :session names another one — a crashed session
-;; being recovered. That one is saved and stays closed: only the active session's
-;; own rename moves the append path.
+;; Saves the active session unless :session names another one — one that crashed,
+;; or that was switched away from while its name was being generated. That one is
+;; saved and stays closed: only the active session's own rename moves the append
+;; path. Identity is :session/id, because the directory is what changes; and when
+;; it is the active session, the live value wins, because its message count may
+;; have moved on since naming began.
+;;
+;; A directory that is gone was already saved under another name, by a second
+;; naming of the same session that finished first.
 ;;
 ;; The rename is the whole of saving, so this is idempotent by construction: a
 ;; session whose directory already carries a saved name has nothing left to
 ;; move, and only its sidecar is rewritten.
 
-(defmethod execute-effect :session/save [_ {:keys [title slug ended-at done] target :session} {:keys [current-session switch-session!]}]
+(defmethod execute-effect :session/save [_ {:keys [title slug ended-at announce? done] target :session} {:keys [current-session switch-session! dispatch!]}]
   (letfn [(finish [] (when done (deliver done :ok)))]
-    (if-let [to-save (or target (when current-session (current-session)))]
-      (let [saved (session/save! to-save (cond-> {:session/title title
-                                                  :session/slug  slug}
-                                           ended-at (assoc :session/ended-at ended-at)))]
-        (when (and switch-session! (not target)) (switch-session! saved))
-        (log/info "session saved" {:session/dir   (:session/dir saved)
-                                   :session/title title})
-        (finish))
-      (do (log/debug ":session/save — no session open, nothing to save")
-          (finish)))))
+    (let [current (when current-session (current-session))
+          active? (and current (or (nil? target)
+                                   (= (:session/id target) (:session/id current))))
+          to-save (if active? current target)]
+      (cond
+        (nil? to-save)
+        (log/debug ":session/save — no session open, nothing to save")
+
+        (not (.isDirectory (io/file (:session/dir to-save))))
+        (log/info ":session/save — already saved under another name"
+                  {:session/dir (:session/dir to-save)})
+
+        :else
+        (let [saved (session/save! to-save (cond-> {:session/title title
+                                                    :session/slug  slug}
+                                             ended-at (assoc :session/ended-at ended-at)))]
+          (when (and switch-session! active?) (switch-session! saved))
+          (log/info "session saved" {:session/dir   (:session/dir saved)
+                                     :session/title title})
+          (when dispatch!
+            (dispatch! {:event/type :session/saved :session saved :announce? announce?}))))
+      (finish))))
 
 ;; --- :wisdom/merge -------------------------------------------------------
 ;;

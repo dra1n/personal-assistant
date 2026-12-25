@@ -40,6 +40,25 @@
   [db]
   (assoc db :conversation []))
 
+(defn set-conversation
+  "Replace the whole conversation, as /load does with a replayed session's."
+  [db conversation]
+  (assoc db :conversation (vec conversation)))
+
+(defn begin-turn
+  "Mark a turn as awaiting its final assistant response. Until end-turn, replies
+  and tool results still to come belong to the active session."
+  [db]
+  (assoc db :turn/in-flight? true))
+
+(defn end-turn [db]
+  (assoc db :turn/in-flight? false))
+
+(defn set-saved-sessions
+  "Record the saved sessions, newest first, for /load's picker."
+  [db sessions]
+  (assoc db :sessions/saved (vec sessions)))
+
 (defn set-ui [db ui-map]
   (assoc db :ui ui-map))
 

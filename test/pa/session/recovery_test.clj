@@ -9,6 +9,7 @@
             [pa.llm.provider :as provider]
             [pa.runtime.dispatcher]
             [pa.runtime.handlers]
+            [pa.session.effects]
             [pa.session.handlers]
             [pa.session.recovery :as recovery]
             [pa.state.db :as db]

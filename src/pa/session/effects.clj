@@ -1,0 +1,143 @@
+(ns pa.session.effects
+  "Effects behind /save, /load, /sessions and /new. Naming and the rename itself
+  are :session/name and :session/save, in pa.runtime.executor; these decide when
+  to run them. They live apart because they replay logs, and pa.runtime.replay
+  already depends on the executor.
+
+  Loaded for its registration side effects — required by pa.system at startup."
+  (:require [clojure.string :as str]
+            [pa.runtime.executor :as executor]
+            [pa.runtime.replay :as replay]
+            [pa.storage.events :as events]
+            [pa.storage.session :as session]
+            [taoensso.timbre :as log])
+  (:import [java.time Instant]))
+
+(defn- notice! [dispatch! text]
+  (dispatch! {:event/type :session/notice :text text}))
+
+(defn- logged-turns
+  "The conversation a session's own log holds. Read from the log rather than from
+  :conversation, which /clear empties and which carries /help output."
+  [s]
+  (:conversation (replay/replay-from-disk (session/events-path (:session/dir s)))))
+
+;; ---------------------------------------------------------------------------
+;; Loading
+;; ---------------------------------------------------------------------------
+
+(defn close-tool-calls
+  "Answer every tool call that never got a result. A session that ended mid-call
+  has one, and providers reject a conversation in which a call goes unanswered —
+  so without this a crashed session would load but could not be continued."
+  [conversation]
+  (loop [out [] turns (seq conversation)]
+    (if-let [[turn & more] turns]
+      (if-let [calls (seq (:tool-calls turn))]
+        (let [[results others] (split-with #(= :tool (:role %)) more)
+              answered         (set (map :tool-call-id results))]
+          (recur (-> (conj out turn)
+                     (into results)
+                     (into (for [{:keys [id]} calls :when (not (answered id))]
+                             {:role :tool :tool-call-id id
+                              :content "ERROR: interrupted — the session ended before this finished"})))
+                 (seq others)))
+        (recur (conj out turn) (seq more)))
+      out)))
+
+(defn find-session
+  "The saved session directories matching name: the one called exactly that, or
+  else every one containing it."
+  [root name]
+  (let [dirs     (session/saved-dirs root)
+        dir-name #(session/dir-name {:session/dir %})]
+    (or (seq (filter #(= name (dir-name %)) dirs))
+        (filter #(str/includes? (dir-name %) (str/lower-case name))
+                dirs))))
+
+(defmethod executor/execute-effect :session/load
+  [_ {:keys [name]} {:keys [sessions-root current-session dispatch!]}]
+  (let [[dir & others] (find-session sessions-root name)]
+    (cond
+      (nil? dir)
+      (notice! dispatch! (str "No saved session matches " (pr-str name)))
+
+      (seq others)
+      (notice! dispatch! (str (pr-str name) " matches " (inc (count others))
+                              " sessions — be more specific"))
+
+      (= dir (:session/dir (current-session)))
+      (notice! dispatch! "That session is already open")
+
+      :else
+      (try
+        (let [s     (session/load-session dir)
+              turns (logged-turns s)]
+          (dispatch! {:event/type   :session/loaded
+                      :session      (assoc s :session/resumed-turns (count turns))
+                      :conversation (close-tool-calls turns)}))
+        (catch Exception e
+          (log/warn e "could not load session" {:session/dir dir})
+          (notice! dispatch! (str "Could not load " name)))))))
+
+;; ---------------------------------------------------------------------------
+;; Leaving a session
+;; ---------------------------------------------------------------------------
+
+(defn- close-session!
+  "End a session: save it, and extract memories from what was said since it was
+  opened. Turns from before a resume were extracted when it was last closed.
+
+  Naming and extraction are LLM calls and run in the background, so switching
+  does not wait on them. The log is already complete on disk; a crash before the
+  rename leaves an ordinary orphan for the next startup to recover."
+  [s ctx]
+  (let [turns (logged-turns s)
+        fresh (vec (drop (:session/resumed-turns s 0) turns))
+        now   (Instant/now)]
+    (when (seq fresh)
+      (if (session/provisional? s)
+        (executor/execute-effect :session/name {:session s :turns turns :ended-at now} ctx)
+        (do (session/save! s {:session/ended-at now})
+            (executor/execute-effect :session/list {} ctx)))
+      (executor/execute-effect :extraction/classify {:turns fresh} ctx))))
+
+(defmethod executor/execute-effect :session/switch
+  [_ {target :session} {:keys [current-session switch-session!] :as ctx}]
+  (let [outgoing (current-session)]
+    (when target
+      (events/terminate-log! (session/events-path (:session/dir target))))
+    ;; Switch first: whatever goes wrong while closing the old session, new
+    ;; events must not land in it.
+    (switch-session! target)
+    (when outgoing
+      (close-session! outgoing ctx))))
+
+;; ---------------------------------------------------------------------------
+;; /save and /sessions
+;; ---------------------------------------------------------------------------
+
+(defmethod executor/execute-effect :session/checkpoint
+  [_ {:keys [name]} {:keys [current-session switch-session! dispatch!] :as ctx}]
+  (let [s (current-session)]
+    (cond
+      (nil? s)
+      (notice! dispatch! "Nothing to save yet")
+
+      (session/provisional? s)
+      (executor/execute-effect :session/name
+                               {:session s :turns (logged-turns s) :name name :announce? true}
+                               ctx)
+
+      ;; A saved session keeps its name; its sidecar still catches up.
+      :else
+      (do (switch-session! (session/save! s {}))
+          (executor/execute-effect :session/list {} ctx)
+          (notice! dispatch! (str "Already saved as " (session/dir-name s)))))))
+
+(defmethod executor/execute-effect :session/list
+  [_ {:keys [show?]} {:keys [sessions-root dispatch!]}]
+  (when sessions-root
+    (dispatch! {:event/type :session/listed
+                :sessions   (mapv session/load-session (rseq (session/saved-dirs sessions-root)))
+                :show?      show?})))

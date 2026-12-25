@@ -183,9 +183,10 @@
    :session/summary       nil})
 
 (defn write-metadata!
-  "Write the sidecar for the session directory dir."
+  "Write the sidecar for the session directory dir. Keys that describe the
+  session as this process holds it, rather than the session itself, stay out."
   [dir metadata]
-  (spit (sidecar-path dir) (str (pr-str (dissoc metadata :session/dir)) "\n")))
+  (spit (sidecar-path dir) (str (pr-str (dissoc metadata :session/dir :session/resumed-turns)) "\n")))
 
 (defn read-metadata
   "Parse the sidecar in dir, or nil if it is missing or unreadable. A session

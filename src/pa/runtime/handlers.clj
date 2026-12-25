@@ -92,7 +92,9 @@
                       [coeffects/memories-interceptor coeffects/mentions-interceptor]
                       (fn [{:keys [db event memories mentions]}]
                         (let [content    (:content event)
-                              db'        (tr/add-conversation-entry db {:role :user :content content})
+                              db'        (-> db
+                                             (tr/add-conversation-entry {:role :user :content content})
+                                             tr/begin-turn)
                               entry      (history/make-entry content)
                               duplicate? (= content (:history/text (last (:ui/history db))))]
                           (cond-> {:db          (if duplicate? db' (tr/append-history db' entry))
@@ -137,7 +139,7 @@
 
 (registry/reg-handler :mcp/prompt-resolved
                       (fn [{:keys [db event]}]
-                        (let [db' (reduce tr/add-conversation-entry db (:messages event))]
+                        (let [db' (tr/begin-turn (reduce tr/add-conversation-entry db (:messages event)))]
                           {:db          db'
                            :event/store event
                            :llm/invoke  {:messages (assemble-for db' [])
@@ -161,7 +163,9 @@
 
 (registry/reg-handler :assistant/response
                       (fn [{:keys [db event]}]
-                        {:db          (tr/add-conversation-entry db {:role :assistant :content (:content event)})
+                        {:db          (-> db
+                                          (tr/add-conversation-entry {:role :assistant :content (:content event)})
+                                          tr/end-turn)
                          :event/store event
                          :trace       {:event/type :assistant/response}}))
 

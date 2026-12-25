@@ -51,22 +51,22 @@ is marked **(deviates)** and is justified in `requirements.md` §Design decision
       this.
 
 ### Group 4 — Commands
-- [ ] `/save [name]` — rename the provisional session now, with an optional explicit name
+- [x] `/save [name]` — rename the provisional session now, with an optional explicit name
       overriding generation. The session stays active and keeps appending. No extraction.
-- [ ] `pa.ui.selector.sources/session-source` — a new source over saved sessions, driven
+- [x] `pa.ui.selector.sources/session-source` — a new source over saved sessions, driven
       by `pa.ui.selector.state`. Do not fork the overlay.
-- [ ] `/load` — open the selector overlay over that source.
-- [ ] `/load <name>` — non-interactive form, matching the other commands' argument
+- [x] `/load` — open the selector overlay over that source.
+- [x] `/load <name>` — non-interactive form, matching the other commands' argument
       behaviour.
-- [ ] Load mechanics: save the outgoing session first, run extraction on it, replay the
+- [x] Load mechanics: save the outgoing session first, run extraction on it, replay the
       target's `events.edn` through `pa.runtime.replay/replay` into `:conversation`, and
       `:switch!` `:storage/events` to append there.
-- [ ] Terminate a truncated last line before appending to a loaded log. `load-events`
+- [x] Terminate a truncated last line before appending to a loaded log. `load-events`
       skips the half-written event a crash leaves, but the next append would land on the
       same line and be lost with it.
-- [ ] `/sessions` — list saved sessions with title, date, and message count, read straight
+- [x] `/sessions` — list saved sessions with title, date, and message count, read straight
       from the `session.edn` sidecars.
-- [ ] `/new` — end the current session (extract + name) and start a fresh one without
+- [x] `/new` — end the current session (extract + name) and start a fresh one without
       leaving the client.
 
 ### Group 5 — Session lifecycle & extraction
@@ -98,9 +98,9 @@ is marked **(deviates)** and is justified in `requirements.md` §Design decision
 - [ ] Naming: a fixture conversation produces a sanitized, timestamp-prefixed slug; an
       LLM failure falls back deterministically and still saves; a slug collision resolves
       without overwriting.
-- [ ] `/load` replays the target session into `:conversation` and subsequent events append
+- [x] `/load` replays the target session into `:conversation` and subsequent events append
       to that session's log, not the previous one.
-- [ ] `/load` saves the outgoing session first — no events stranded in a provisional
+- [x] `/load` saves the outgoing session first — no events stranded in a provisional
       directory by switching away.
 - [ ] Extraction is session-scoped: two sessions in one process extract separately and
       neither sees the other's events.

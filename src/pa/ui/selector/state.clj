@@ -14,6 +14,8 @@
                   :hint  \"on | off\"  right-aligned usage
                   :help  \"...\"       description of the highlighted row
                   :value <anything>  what the caller acts on
+                  :insert \"/load x\"  replaces the token on completion, when
+                                     that is not simply the label
                   :kind  :command}]}
 
   Selector state: {:selector/index      highlighted row in the filtered list
@@ -49,7 +51,9 @@
         (when (and (if anchored?
                      (zero? idx)
                      (or (zero? idx) (Character/isWhitespace (.charAt ^String buffer (dec idx)))))
-                   (not (re-find #"\s" text)))
+                   ;; Only what follows the trigger: a trigger may itself
+                   ;; contain a space ("/load ").
+                   (not (re-find #"\s" (subs text (count trigger)))))
           {:text text :start idx :end (count buffer)})))))
 
 (defn filter-text

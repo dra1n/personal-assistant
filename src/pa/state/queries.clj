@@ -14,6 +14,16 @@
   [db]
   (:conversation db))
 
+(defn turn-in-flight?
+  "Is the assistant still working on a turn?"
+  [db]
+  (boolean (:turn/in-flight? db)))
+
+(defn saved-sessions
+  "The saved sessions, newest first, as session values without their events."
+  [db]
+  (:sessions/saved db))
+
 (defn tasks
   "Return the tasks map."
   [db]

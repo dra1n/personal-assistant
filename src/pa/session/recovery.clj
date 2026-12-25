@@ -65,6 +65,8 @@
 ;; call per session, and startup should not wait on it.
 (defmethod ig/init-key :pa.session/recovery [_ {:keys [events dispatcher]}]
   (let [dirs (orphaned-dirs (:root events) (System/currentTimeMillis))]
+    ;; Fill /load's picker with what is already saved; each promotion refreshes it.
+    ((:dispatch! dispatcher) {:event/type :session/list-requested})
     (when (seq dirs)
       (log/info "recovering unsaved sessions" {:count (count dirs)}))
     {:worker (future (recover! dirs (:dispatch! dispatcher)))}))

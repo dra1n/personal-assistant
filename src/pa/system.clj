@@ -16,6 +16,7 @@
             [pa.memory.indexer]
             [pa.llm.component]
             [pa.scheduler.core]
+            [pa.session.effects]
             [pa.session.handlers]
             [pa.session.recovery]
             [pa.tools.fs.policy]
