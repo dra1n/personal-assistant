@@ -18,6 +18,10 @@
    ;; is refused meanwhile, so a late reply cannot land in the wrong log.
    :turn/in-flight?   false
    :sessions/saved    []
+   ;; Sessions switched away from whose memories and name are still being
+   ;; produced, and the exits waiting for them.
+   :sessions/closing  #{}
+   :app/exits-waiting []
    :tasks             {}
    :tasks/scheduled   []
    :memories          []

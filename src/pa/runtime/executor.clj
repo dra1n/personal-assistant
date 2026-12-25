@@ -299,15 +299,22 @@
 
 ;; --- :extraction/classify -----------------------------------------------
 ;;
-;; params: {:turns <conversation vector> :done <promise or nil>}
+;; params: {:turns <conversation vector> :session-id <string or nil>
+;;          :done <promise or nil> :quit? <bool> :then <event or nil>}
+;; :then replaces :extraction/done as the event that reports completion. It gets
+;; an :extracted? key saying whether the model was actually consulted, so a
+;; failed extraction can be told from one that found nothing.
 ;; Runs the LLM call on a background thread (like :llm/invoke) so the
 ;; go-loop is never blocked. Events are dispatched in order within the
 ;; future, so channel FIFO ordering is preserved.
 
-(defmethod execute-effect :extraction/classify [_ {:keys [turns done quit?]} {:keys [llm-provider dispatch!]}]
-  (letfn [(finish [] (dispatch! {:event/type :extraction/done :done done :quit? quit?}))]
+(defmethod execute-effect :extraction/classify [_ {:keys [turns session-id done quit? then]} {:keys [llm-provider dispatch!]}]
+  (letfn [(finish [extracted?]
+            (dispatch! (if then
+                         (assoc then :extracted? extracted?)
+                         {:event/type :extraction/done :done done :quit? quit?})))]
     (if-not llm-provider
-      (do (log/warn ":extraction/classify skipped — no :llm-provider in ctx") (finish))
+      (do (log/warn ":extraction/classify skipped — no :llm-provider in ctx") (finish false))
       (future
         (try
           (let [messages            (extraction/classify-messages turns)
@@ -317,24 +324,26 @@
             (doseq [{:keys [title summary]} ephemeral]
               (when (and (seq title) (seq summary))
                 (dispatch! {:event/type :extraction/write-memory
-                            :record     (records/make {:memory/type    :episodic
-                                                       :memory/title   title
-                                                       :memory/summary summary})})))
+                            :record     (records/make
+                                         (cond-> {:memory/type    :episodic
+                                                  :memory/title   title
+                                                  :memory/summary summary}
+                                           session-id (assoc :memory/session-id session-id)))})))
             (when (seq permanent)
               (dispatch! {:event/type :extraction/merge-wisdom :items permanent}))
             (log/info "extraction complete" {:ephemeral (count ephemeral)
                                              :permanent (count permanent)})
-            (finish))
+            (finish true))
           (catch Exception e
-            (log/warn e ":extraction/classify failed") (finish)))))))
+            (log/warn e ":extraction/classify failed") (finish false)))))))
 
 ;; --- :session/name ------------------------------------------------------
 ;;
 ;; params: {:turns <conversation vector> :name <explicit slug or nil>
 ;;          :session <session value or nil> :ended-at <Instant or nil>
-;;          :announce? <bool> :done <promise or nil>}
+;;          :announce? <bool> :done <promise or nil> :then <event or nil>}
 ;;
-;; :session, :ended-at, :announce? and :done are carried through untouched for :session/save.
+;; Everything after :name is carried through untouched for :session/save.
 ;;
 ;; Derives the name a session will be saved under and dispatches
 ;; :session/named. The impure hop is the LLM call; the rename it leads to is
@@ -347,11 +356,11 @@
 ;; A session must always end up saved, so there is no path here that dispatches
 ;; nothing. Naming failure degrades the name, never the durability.
 
-(defmethod execute-effect :session/name [_ {:keys [turns name session ended-at announce? done]} {:keys [llm-provider dispatch!]}]
+(defmethod execute-effect :session/name [_ {:keys [turns name session ended-at announce? done then]} {:keys [llm-provider dispatch!]}]
   (letfn [(finish [{:keys [title slug]}]
             (dispatch! {:event/type :session/named :title title :slug slug
                         :session session :ended-at ended-at
-                        :announce? announce? :done done}))]
+                        :announce? announce? :done done :then then}))]
     (if-let [explicit (naming/sanitize-slug name)]
       (finish {:title (or (not-empty name) explicit) :slug explicit})
       (if (or (nil? llm-provider) (not (naming/nameable? turns)))
@@ -368,7 +377,10 @@
 ;; --- :session/save -------------------------------------------------------
 ;;
 ;; params: {:title <string> :slug <string> :session <session value or nil>
-;;          :ended-at <Instant or nil> :announce? <bool> :done <promise or nil>}
+;;          :ended-at <Instant or nil> :announce? <bool> :done <promise or nil>
+;;          :then <event or nil>}
+;; :done is delivered and :then dispatched however this ends, including when the
+;; save fails: a shutdown is waiting on one or the other.
 ;; ctx must contain :current-session and :switch-session! from :storage/events.
 ;;
 ;; Saves the active session unless :session names another one — one that crashed,
@@ -376,7 +388,8 @@
 ;; saved and stays closed: only the active session's own rename moves the append
 ;; path. Identity is :session/id, because the directory is what changes; and when
 ;; it is the active session, the live value wins, because its message count may
-;; have moved on since naming began.
+;; have moved on since naming began — all but how much has been extracted, which
+;; only the session handed in knows.
 ;;
 ;; A directory that is gone was already saved under another name, by a second
 ;; naming of the same session that finished first.
@@ -385,12 +398,14 @@
 ;; session whose directory already carries a saved name has nothing left to
 ;; move, and only its sidecar is rewritten.
 
-(defmethod execute-effect :session/save [_ {:keys [title slug ended-at announce? done] target :session} {:keys [current-session switch-session! dispatch!]}]
-  (letfn [(finish [] (when done (deliver done :ok)))]
+(defmethod execute-effect :session/save [_ {:keys [title slug ended-at announce? done then] target :session} {:keys [current-session switch-session! dispatch!]}]
+  (try
     (let [current (when current-session (current-session))
           active? (and current (or (nil? target)
                                    (= (:session/id target) (:session/id current))))
-          to-save (if active? current target)]
+          to-save (if active?
+                    (merge current (select-keys target [:session/extracted-turns]))
+                    target)]
       (cond
         (nil? to-save)
         (log/debug ":session/save — no session open, nothing to save")
@@ -407,8 +422,12 @@
           (log/info "session saved" {:session/dir   (:session/dir saved)
                                      :session/title title})
           (when dispatch!
-            (dispatch! {:event/type :session/saved :session saved :announce? announce?}))))
-      (finish))))
+            (dispatch! {:event/type :session/saved :session saved :announce? announce?})))))
+    (catch Exception e
+      (log/error e "session could not be saved — its log is intact and will be recovered"))
+    (finally
+      (when done (deliver done :ok))
+      (when then (dispatch! then)))))
 
 ;; --- :wisdom/merge -------------------------------------------------------
 ;;

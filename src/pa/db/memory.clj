@@ -20,16 +20,18 @@
    :title      (:memory/title record)
    :summary    (:memory/summary record)
    :tags       (pr-str (or (:memory/tags record) []))
-   :created_at (.toEpochMilli ^Instant (:memory/created-at record))})
+   :created_at (.toEpochMilli ^Instant (:memory/created-at record))
+   :session_id (:memory/session-id record)})
 
 (defn- row->record [row]
-  {:memory/id         (:id row)
-   :memory/path       (:path row)
-   :memory/type       (keyword (:type row))
-   :memory/title      (:title row)
-   :memory/summary    (:summary row)
-   :memory/tags       (edn/read-string (:tags row))
-   :memory/created-at (Instant/ofEpochMilli (:created_at row))})
+  (cond-> {:memory/id         (:id row)
+           :memory/path       (:path row)
+           :memory/type       (keyword (:type row))
+           :memory/title      (:title row)
+           :memory/summary    (:summary row)
+           :memory/tags       (edn/read-string (:tags row))
+           :memory/created-at (Instant/ofEpochMilli (:created_at row))}
+    (:session_id row) (assoc :memory/session-id (:session_id row))))
 
 (def ^:private opts {:builder-fn rs/as-unqualified-lower-maps})
 
@@ -45,10 +47,10 @@
   [ds record]
   (let [row (record->row record)]
     (jdbc/execute! ds
-      ["INSERT OR REPLACE INTO memories (id, path, type, title, summary, tags, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)"
+      ["INSERT OR REPLACE INTO memories (id, path, type, title, summary, tags, created_at, session_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
        (:id row) (:path row) (:type row) (:title row)
-       (:summary row) (:tags row) (:created_at row)])
+       (:summary row) (:tags row) (:created_at row) (:session_id row)])
     (jdbc/execute! ds ["DELETE FROM memories_fts WHERE id = ?" (:id row)])
     (jdbc/execute! ds
       ["INSERT INTO memories_fts (id, title, summary, tags) VALUES (?, ?, ?, ?)"

@@ -54,6 +54,20 @@
 (defn end-turn [db]
   (assoc db :turn/in-flight? false))
 
+(defn add-closing [db id]
+  (update db :sessions/closing (fnil conj #{}) id))
+
+(defn remove-closing [db id]
+  (update db :sessions/closing disj id))
+
+(defn await-closing
+  "Hold a finished shutdown's event until no session is closing."
+  [db event]
+  (update db :app/exits-waiting (fnil conj []) event))
+
+(defn clear-exits-waiting [db]
+  (assoc db :app/exits-waiting []))
+
 (defn set-saved-sessions
   "Record the saved sessions, newest first, for /load's picker."
   [db sessions]

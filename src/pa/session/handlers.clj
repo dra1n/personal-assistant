@@ -35,9 +35,19 @@
                                         :slug     (:slug event)
                                         :ended-at (:ended-at event)
                                         :done     (:done event)
+                                        :then     (:then event)
                                         :announce? (:announce? event)}
                          :trace        {:event/type :session/named
                                         :session/slug (:slug event)}}))
+
+;; Extraction is over, so the session can take its name. Only a session whose
+;; extraction ran is marked as extracted; otherwise the next close tries again.
+(registry/reg-handler :session/extracted
+                      (fn [{:keys [event]}]
+                        {:session/finish {:session (cond-> (:session event)
+                                                     (:extracted? event)
+                                                     (assoc :session/extracted-turns (:turn-count event)))
+                                          :then    (:then event)}}))
 
 (registry/reg-handler :session/saved
                       (fn [{:keys [db event]}]

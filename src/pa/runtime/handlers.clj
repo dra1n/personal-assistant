@@ -3,6 +3,10 @@
             [pa.runtime.coeffects :as coeffects]
             [pa.runtime.events :as events]
             [pa.runtime.registry :as registry]
+            ;; Registers :session/close, which :extraction/run cannot do without:
+            ;; an unhandled one would leave shutdown waiting on its timeout.
+            [pa.session.effects]
+            [pa.state.queries :as queries]
             [pa.state.transitions :as tr]
             [pa.storage.history :as history]
             [pa.tools.registry :as tools]))
@@ -251,14 +255,15 @@
 ;; Memory extraction
 ;; ---------------------------------------------------------------------------
 
+;; The process is ending, so the active session is too: close it — extract, then
+;; name and save — and report :extraction/done once it is on disk under its name.
+;; What to extract comes from the session's own log, never from :conversation,
+;; which /clear empties and a resumed session fills with turns already extracted.
 (registry/reg-handler :extraction/run
-                      (fn [{:keys [db event]}]
-                        (let [turns (:conversation db)
-                              done  (:done event)
-                              quit? (:quit? event)]
-                          (if (seq turns)
-                            {:extraction/classify {:turns turns :done done :quit? quit?}}
-                            {:dispatch {:event/type :extraction/done :done done :quit? quit?}}))))
+                      (fn [{:keys [event]}]
+                        {:session/close {:then {:event/type :extraction/done
+                                                :done       (:done event)
+                                                :quit?      (:quit? event)}}}))
 
 (registry/reg-handler :extraction/write-memory
                       (fn [{:keys [event]}]
@@ -276,9 +281,28 @@
 ;; in db lets pa.ui.app see it via the normal :runtime/db-updated subscription
 ;; and only then quit the charm program, so extraction's log lines land in the
 ;; still-live UI instead of firing after the terminal has already torn down.
+;;
+;; A session left by /load or /new may still be closing in the background. Exiting
+;; would cut its extraction short, so the exit waits for it.
+(defn- exit [db {:keys [done quit?]}]
+  (when done (deliver done :ok))
+  (cond-> db quit? (assoc :app/quit-ready? true)))
+
 (registry/reg-handler :extraction/done
                       (fn [{:keys [db event]}]
-                        (when-let [p (:done event)]
-                          (deliver p :ok))
-                        (cond-> {}
-                          (:quit? event) (assoc :db (assoc db :app/quit-ready? true)))))
+                        (cond
+                          (queries/sessions-closing? db) {:db (tr/await-closing db event)}
+                          (:quit? event)                 {:db (exit db event)}
+                          :else                          (do (exit db event) {}))))
+
+(registry/reg-handler :session/closing
+                      (fn [{:keys [db event]}]
+                        {:db (tr/add-closing db (:closing/id event))}))
+
+(registry/reg-handler :session/closed
+                      (fn [{:keys [db event]}]
+                        (let [db' (tr/remove-closing db (:closing/id event))]
+                          {:db (if (queries/sessions-closing? db')
+                                 db'
+                                 (reduce exit (tr/clear-exits-waiting db')
+                                         (queries/exits-waiting db')))})))

@@ -70,15 +70,17 @@ is marked **(deviates)** and is justified in `requirements.md` §Design decision
       leaving the client.
 
 ### Group 5 — Session lifecycle & extraction
-- [ ] Save on quit: `:app/quit-requested` → `:extraction/run` (`:quit? true`) finalizes —
+- [x] Save on quit: `:app/quit-requested` → `:extraction/run` (`:quit? true`) finalizes —
       extraction runs, then the rename happens on its completion.
-- [ ] Double-run guard: `/save` followed by quit must not extract twice, and an
+- [x] Double-run guard: `/save` followed by quit must not extract twice, and an
       already-named session is renamed only if its name was provisional. Track
       `extracted?` and `provisional?` separately.
-- [ ] Make extraction session-scoped: it reads the active session's events, not
+      `extracted?` is `:session/extracted-turns` in the sidecar, a count rather than a
+      flag, so a resumed session extracts only the turns added since.
+- [x] Make extraction session-scoped: it reads the active session's events, not
       `:events/recent` or a global log.
-- [ ] Add `:memory/session-id` to `pa.memory.records`.
-- [ ] Write session provenance through the extraction path into the SQLite index
+- [x] Add `:memory/session-id` to `pa.memory.records`.
+- [x] Write session provenance through the extraction path into the SQLite index
       (`pa.db.schema` column + migration, `pa.db.memory` read/write).
 
 ### Group 6 — Runtime state & UI
@@ -102,9 +104,9 @@ is marked **(deviates)** and is justified in `requirements.md` §Design decision
       to that session's log, not the previous one.
 - [x] `/load` saves the outgoing session first — no events stranded in a provisional
       directory by switching away.
-- [ ] Extraction is session-scoped: two sessions in one process extract separately and
+- [x] Extraction is session-scoped: two sessions in one process extract separately and
       neither sees the other's events.
-- [ ] Memory provenance: an extracted memory carries `:memory/session-id` and the SQLite
+- [x] Memory provenance: an extracted memory carries `:memory/session-id` and the SQLite
       row round-trips it.
 - [ ] Scheduler events touch no session log: with a session active, firing a reminder and
       advancing a task leave its `events.edn` byte-identical; with no session active, both
@@ -115,7 +117,7 @@ is marked **(deviates)** and is justified in `requirements.md` §Design decision
 - [x] Recovery skips a `.live-*` whose `events.edn` was modified moments ago.
 - [ ] Naming shapes are unambiguous: a provisional directory never matches the saved
       pattern and a saved one never matches the provisional pattern.
-- [ ] Quit path: quitting saves and names the session exactly once, and a `/save`
+- [x] Quit path: quitting saves and names the session exactly once, and a `/save`
       immediately before quit does not produce a second extraction.
 
 ### Group 8 — Roadmap handoff to Phase 11

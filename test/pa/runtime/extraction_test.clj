@@ -27,22 +27,15 @@
 ;; :extraction/run handler
 ;; ---------------------------------------------------------------------------
 
-(deftest extraction-run-emits-classify-effect
-  (testing "emits :extraction/classify with conversation and done when non-empty"
+(deftest extraction-run-closes-the-active-session
+  (testing "what to extract is the session's business, not :conversation's; the
+            shutdown is reported done once the session is saved"
     (let [done (promise)
           fx   ((handler :extraction/run)
                 {:db {:conversation sample-turns}
-                 :event {:event/type :extraction/run :done done}})]
-      (is (= sample-turns (get-in fx [:extraction/classify :turns])))
-      (is (= done (get-in fx [:extraction/classify :done]))))))
-
-(deftest extraction-run-dispatches-done-when-empty
-  (testing "dispatches :extraction/done directly when conversation is empty"
-    (let [done (promise)
-          fx   ((handler :extraction/run)
-                {:db {:conversation []}
-                 :event {:event/type :extraction/run :done done}})]
-      (is (= {:event/type :extraction/done :done done :quit? nil} (:dispatch fx))))))
+                 :event {:event/type :extraction/run :done done :quit? true}})]
+      (is (= {:session/close {:then {:event/type :extraction/done :done done :quit? true}}}
+             fx)))))
 
 ;; ---------------------------------------------------------------------------
 ;; :extraction/write-memory handler

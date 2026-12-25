@@ -171,22 +171,24 @@
 
 (defn new-metadata
   "The sidecar a freshly created session starts with. Everything a name would
-  fill in is nil until the session is saved."
+  fill in is nil until the session is saved. :session/extracted-turns is how much
+  of the conversation has been through memory extraction, so ending a session
+  twice, or resuming it, never extracts the same turns again."
   [id ^Instant created-at]
-  {:session/id            id
-   :session/title         nil
-   :session/slug          nil
-   :session/created-at    created-at
-   :session/ended-at      nil
-   :session/message-count 0
-   :session/tags          []
-   :session/summary       nil})
+  {:session/id              id
+   :session/title           nil
+   :session/slug            nil
+   :session/created-at      created-at
+   :session/ended-at        nil
+   :session/message-count   0
+   :session/extracted-turns 0
+   :session/tags            []
+   :session/summary         nil})
 
 (defn write-metadata!
-  "Write the sidecar for the session directory dir. Keys that describe the
-  session as this process holds it, rather than the session itself, stay out."
+  "Write the sidecar for the session directory dir."
   [dir metadata]
-  (spit (sidecar-path dir) (str (pr-str (dissoc metadata :session/dir :session/resumed-turns)) "\n")))
+  (spit (sidecar-path dir) (str (pr-str (dissoc metadata :session/dir)) "\n")))
 
 (defn read-metadata
   "Parse the sidecar in dir, or nil if it is missing or unreadable. A session

@@ -1,6 +1,6 @@
 (ns pa.session.commands-test
-  "/save, /load, /sessions and /new, driven from the command spec through a real
-  dispatcher and event store."
+  "/save, /load, /sessions, /new and quitting, driven through a real dispatcher
+  and event store."
   (:require [clojure.core.async :as async]
             [clojure.java.io :as io]
             [clojure.string :as str]
@@ -23,6 +23,7 @@
 (def ^:dynamic *store* nil)
 (def ^:dynamic *dispatch!* nil)
 (def ^:dynamic *llm* nil)
+(def ^:dynamic *memories* nil)
 
 (defn- delete-tree! [^java.io.File f]
   (when (.isDirectory f) (run! delete-tree! (.listFiles f)))
@@ -34,7 +35,7 @@
 (defn- fake-llm
   "Answers chat turns with \"ok\", names sessions by a counter, and records the
   user content of every extraction. gate, when given, holds chat replies."
-  [{:keys [extractions chat-gate name-gate]}]
+  [{:keys [extractions chat-gate name-gate extract-gate extract-reply]}]
   (let [n (atom 0)]
     (reify provider/LLMProvider
       (invoke [_ messages _]
@@ -42,7 +43,10 @@
           (do (some-> @name-gate deref)
               {:content (str "{\"title\":\"Title\",\"slug\":\"named-" (swap! n inc) "\"}")})
           (do (swap! extractions conj (:content (last messages)))
-              {:content "{\"ephemeral\":[],\"permanent\":[]}"})))
+              (some-> @extract-gate deref)
+              (if-let [reply @extract-reply]
+                {:content reply}
+                (throw (ex-info "extraction is down" {}))))))
       (stream [_ _ _ _]
         (some-> @chat-gate deref)
         {:content "ok" :tool-calls []}))))
@@ -53,12 +57,17 @@
                            "pa-session-commands-"
                            (make-array java.nio.file.attribute.FileAttribute 0)))
           before @db/db
-          llm    {:extractions (atom []) :chat-gate (atom nil) :name-gate (atom nil)}
+          memories (atom [])
+          llm    {:extractions (atom []) :chat-gate (atom nil) :name-gate (atom nil)
+                  :extract-gate (atom nil)
+                  :extract-reply (atom "{\"ephemeral\":[],\"permanent\":[]}")}
           _      (.mkdirs (io/file home "events"))
           _      (reset! db/db db/initial-db)
           store  (ig/init-key :storage/events {:fs {:root (str home)}})
-          disp   (ig/init-key :pa.runtime/dispatcher {:events store :llm (fake-llm llm)})]
-      (binding [*root* (:root store) *store* store *dispatch!* (:dispatch! disp) *llm* llm]
+          disp   (ig/init-key :pa.runtime/dispatcher {:events store :llm (fake-llm llm)
+                                                      :memory {:write-memory! (fn [r] (swap! memories conj r) r)}})]
+      (binding [*root* (:root store) *store* store *dispatch!* (:dispatch! disp) *llm* llm
+                *memories* memories]
         (try (f)
              (finally (async/close! (:channel disp))
                       (reset! db/db before)
@@ -94,7 +103,8 @@
     (run! #(events/append-event! (session/events-path dir) (merge {:event/id (random-uuid)} %)) events)
     (session/write-metadata! dir (assoc (session/new-metadata (random-uuid) (session/started-at dir-name))
                                         :session/title "Earlier"
-                                        :session/message-count (count events)))
+                                        :session/message-count (count events)
+                                        :session/extracted-turns (count events)))
     dir))
 
 (def ^:private earlier
@@ -232,3 +242,90 @@
       (is (str/includes? text "Earlier — 2026-09-05 14:32, 2 messages"))
       (is (< (str/index-of text "-newer") (str/index-of text "-older"))))
     (is (= 2 (count (queries/saved-sessions (db/current-db)))) "and fills /load's picker")))
+
+;; --- quitting ---------------------------------------------------------------
+
+(defn- quit-ready? [] (:app/quit-ready? (db/current-db)))
+(defn- quit! []
+  (*dispatch!* {:event/type :app/quit-requested})
+  (is (eventually quit-ready?)))
+
+(deftest quitting-extracts-then-saves
+  (say! "hello")
+  (reset! (:extract-reply *llm*)
+          "{\"ephemeral\":[{\"title\":\"T\",\"summary\":\"S\"}],\"permanent\":[]}")
+  (let [id (:session/id (current))]
+    (quit!)
+    (let [[dir :as dirs] (session/saved-dirs *root*)
+          metadata       (session/read-metadata dir)]
+      (is (= 1 (count dirs)))
+      (is (empty? (session/provisional-dirs *root*)) "saved before the program may exit")
+      (is (= {:session/message-count 2 :session/extracted-turns 2}
+             (select-keys metadata [:session/message-count :session/extracted-turns])))
+      (is (inst? (:session/ended-at metadata))))
+    (is (= [(str id)] (map :memory/session-id @*memories*)) "memories say where they came from")))
+
+(deftest save-then-quit-extracts-once-and-renames-once
+  (say! "hello")
+  (command! "save" "kept name")
+  (is (noticed? "-kept-name"))
+  (let [dir (:session/dir (current))]
+    (quit!)
+    (is (= [dir] (session/saved-dirs *root*)))
+    (is (= 1 (count @(:extractions *llm*))))))
+
+(deftest quitting-a-resumed-session-extracts-only-what-was-added
+  (let [dir (saved-session! "2026-09-04T14-32-old-topic" earlier)]
+    (command! "load" "old-topic")
+    (is (eventually #(seq (said))))
+    (say! "follow-up")
+    (quit!)
+    (is (= 1 (count @(:extractions *llm*))))
+    (is (not (str/includes? (first @(:extractions *llm*)) "old question")))
+    (is (= 4 (:session/extracted-turns (session/read-metadata dir))))))
+
+(deftest quitting-extracts-what-clear-hid
+  (say! "before clearing")
+  (command! "clear" "")
+  (quit!)
+  (is (str/includes? (first @(:extractions *llm*)) "before clearing")))
+
+(deftest quitting-with-nothing-said
+  (quit!)
+  (is (empty? (.listFiles (io/file *root*))))
+  (is (empty? @(:extractions *llm*))))
+
+(deftest a-failed-extraction-still-saves-and-is-tried-again
+  (say! "hello")
+  (let [reply @(:extract-reply *llm*)]
+    (reset! (:extract-reply *llm*) nil)
+    (command! "new" "")
+    (is (eventually #(seq (session/saved-dirs *root*))))
+    (let [[dir] (session/saved-dirs *root*)]
+      (is (= 0 (:session/extracted-turns (session/read-metadata dir))))
+      (reset! (:extract-reply *llm*) reply)
+      (is (eventually #(seq (queries/saved-sessions (db/current-db)))))
+      (command! "load" (session/dir-name {:session/dir dir}))
+      (is (eventually #(seq (said))))
+      (quit!)
+      (is (= 2 (count @(:extractions *llm*))))
+      (is (= 2 (:session/extracted-turns (session/read-metadata dir)))))))
+
+(deftest quitting-waits-for-a-session-still-closing
+  (say! "hello")
+  (let [gate (promise)]
+    (reset! (:extract-gate *llm*) gate)
+    (command! "new" "")
+    (is (eventually #(queries/sessions-closing? (db/current-db))))
+    (*dispatch!* {:event/type :app/quit-requested})
+    (Thread/sleep 100)
+    (is (not (quit-ready?)))
+    (deliver gate :go)
+    (is (eventually quit-ready?))
+    (is (= 1 (count (session/saved-dirs *root*))))))
+
+(deftest a-save-that-fails-does-not-block-the-exit
+  (say! "hello")
+  (.delete (io/file (session/events-path (:session/dir (current)))))
+  (delete-tree! (io/file (:session/dir (current))))
+  (quit!))

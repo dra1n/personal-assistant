@@ -19,6 +19,14 @@
   [db]
   (boolean (:turn/in-flight? db)))
 
+(defn sessions-closing?
+  "Is a session that was switched away from still being saved?"
+  [db]
+  (boolean (seq (:sessions/closing db))))
+
+(defn exits-waiting [db]
+  (:app/exits-waiting db))
+
 (defn saved-sessions
   "The saved sessions, newest first, as session values without their events."
   [db]
