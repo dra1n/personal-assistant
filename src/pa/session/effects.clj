@@ -6,7 +6,8 @@
   pa.runtime.replay already depends on the executor.
 
   Loaded for its registration side effects — required by pa.system at startup."
-  (:require [clojure.string :as str]
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
             [pa.runtime.executor :as executor]
             [pa.runtime.replay :as replay]
             [pa.storage.events :as events]
@@ -103,6 +104,20 @@
                 (catch Exception e
                   (log/error e "could not read session" {:session/dir (:session/dir s)})
                   {:error? true})))))))
+
+;; params: {:session <session value>}
+;; Records how much of a session has been extracted, in its sidecar only. The
+;; directory may already have been saved under another name; that save keeps its
+;; own count.
+(defmethod executor/execute-effect :session/mark-extracted [_ {:keys [session]} _ctx]
+  (let [dir (:session/dir session)]
+    (try
+      (when (.isDirectory (io/file dir))
+        (session/write-metadata! dir (merge session
+                                            (session/read-metadata dir)
+                                            (select-keys session [:session/extracted-turns]))))
+      (catch Exception e
+        (log/warn e "could not mark session extracted" {:session/dir dir})))))
 
 ;; params: {:session <session value, or nil for none>}
 ;; Moves the append path, and reports the session it moved away from.

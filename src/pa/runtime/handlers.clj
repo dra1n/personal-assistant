@@ -299,6 +299,8 @@
 
 (registry/reg-handler :session/closed
                       (fn [{:keys [db event]}]
+                        ;; The same exception as above: recovery is waiting.
+                        (some-> (:done event) (deliver :ok))
                         (let [db' (tr/remove-closing db (:closing/id event))]
                           {:db (if (queries/sessions-closing? db')
                                  db'

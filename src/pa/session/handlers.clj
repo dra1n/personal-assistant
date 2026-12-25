@@ -18,15 +18,6 @@
                            :type    :session/notice
                            :payload {:text text}}))
 
-;; A session left provisional by a process that never closed it, found at startup
-;; by pa.session.recovery. It enters the ordinary naming path here; :session is
-;; what tells that path it is not saving the active one.
-(registry/reg-handler :session/orphaned
-                      (fn [{:keys [event]}]
-                        {:session/name (select-keys event [:session :turns :ended-at :done])
-                         :trace        {:event/type  :session/orphaned
-                                        :session/dir (get-in event [:session :session/dir])}}))
-
 ;; The name has been decided (by the model, by the fallback, or by the user);
 ;; turning it into a directory is the effect's job.
 (registry/reg-handler :session/named
@@ -47,23 +38,25 @@
 ;;   :session/read → :session/closing-read → :extraction/classify
 ;;                 → :session/extracted    → :session/name or :session/save
 ;;
-;; Quit, SIGTERM, /load and /new all end a session this way. :then is the event
-;; that reports it finished, and every path has to lead to it: a shutdown may be
-;; waiting. The rename comes last, so a crash at any point leaves either an
-;; ordinary orphan for the next startup to recover or a saved session whose turns
-;; are not marked extracted.
+;; Quit, SIGTERM, /load, /new and crash recovery all end a session this way.
+;; :then is the event that reports it finished, and every path has to lead to it:
+;; a shutdown may be waiting. The rename comes last, so a crash at any point
+;; leaves either an ordinary orphan for the next startup to recover or a saved
+;; session whose turns are not marked extracted. Naming can take a while, so an
+;; orphan-to-be is marked before it: recovering it must not extract twice.
 ;; ---------------------------------------------------------------------------
 
 (defn- finish
   "The effects that put a closed session on disk under its name."
-  [s turns now then]
+  [s turns ended-at then]
   (if (session/provisional? s)
-    {:session/name {:session s :turns turns :ended-at now :then then}}
-    {:session/save {:session s :ended-at now :then then}}))
+    {:session/name {:session s :turns turns :ended-at ended-at :then then}}
+    {:session/save {:session s :ended-at ended-at :then then}}))
 
 (registry/reg-handler :session/closing-read
                       (fn [{:keys [event now]}]
-                        (let [{:keys [turns error? then] s :session} event
+                        (let [{:keys [turns error? ended-at then] s :session} event
+                              ended (or ended-at now)
                               fresh (vec (drop (:session/extracted-turns s 0) turns))]
                           (cond
                             (or (nil? s) error?)
@@ -76,14 +69,15 @@
                                       :then       {:event/type :session/extracted
                                                    :session    s
                                                    :turns      turns
+                                                   :ended-at   ended
                                                    :then       then}}}
                               ;; Complete on disk but for its sidecar, which need
                               ;; not wait for the model.
                               (not (session/provisional? s))
-                              (assoc :session/save {:session s :ended-at now}))
+                              (assoc :session/save {:session s :ended-at ended}))
 
                             (session/provisional? s)
-                            (finish s turns now then)
+                            (finish s turns ended then)
 
                             ;; Opened and left without a word: nothing changed.
                             :else
@@ -92,23 +86,40 @@
 ;; Only a session whose extraction ran is marked as extracted; otherwise the next
 ;; close tries again.
 (registry/reg-handler :session/extracted
-                      (fn [{:keys [event now]}]
-                        (let [{:keys [turns extracted? then] s :session} event]
-                          (finish (cond-> s
-                                    extracted? (assoc :session/extracted-turns (count turns)))
-                                  turns now then))))
+                      (fn [{:keys [event]}]
+                        (let [{:keys [turns extracted? ended-at then] s :session} event
+                              s (cond-> s
+                                  extracted? (assoc :session/extracted-turns (count turns)))]
+                          (cond-> (finish s turns ended-at then)
+                            (and extracted? (session/provisional? s))
+                            (assoc :session/mark-extracted {:session s})))))
 
-;; A session was switched away from. It closes in the background, and an exit
-;; waits for it (see :extraction/done).
+(defn- close-in-background
+  "Close a session that is not the active one. An exit waits for it (see
+  :extraction/done)."
+  [db {:keys [session ended-at done] id :event/id}]
+  {:db (tr/add-closing db id)
+   :session/read
+   {:session session
+    :reply   {:event/type :session/closing-read
+              :ended-at   ended-at
+              :then       {:event/type :session/closed
+                           :closing/id id
+                           :done       done}}}})
+
+;; A session was switched away from.
 (registry/reg-handler :session/left
                       (fn [{:keys [db event]}]
-                        (let [id (:event/id event)]
-                          {:db (tr/add-closing db id)
-                           :session/read
-                           {:session (:session event)
-                            :reply   {:event/type :session/closing-read
-                                      :then       {:event/type :session/closed
-                                                   :closing/id id}}}})))
+                        (close-in-background db event)))
+
+;; A session left provisional by a process that never closed it, found at startup
+;; by pa.session.recovery, which waits on :done before starting the next. It ended
+;; when it was last used, not now.
+(registry/reg-handler :session/orphaned
+                      (fn [{:keys [db event]}]
+                        (assoc (close-in-background db event)
+                               :trace {:event/type  :session/orphaned
+                                       :session/dir (get-in event [:session :session/dir])})))
 
 (defn- current-view
   "What runtime state records about the active session."

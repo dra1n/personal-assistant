@@ -31,8 +31,8 @@ otherwise have to approximate one with.
 - Scheduler-originated events are not session events and are never written to a session
   log.
 - Crash recovery on startup: scan for `.live-*` directories, promote each in turn
-  (oldest first) through the same naming path a clean quit uses, and do not resume any
-  of them as the active session.
+  (oldest first) through the same closing path a clean quit uses — extract, name, save —
+  and do not resume any of them as the active session.
 - Recency guard on recovery: skip a `.live-*` whose `events.edn` was modified within the
   last few minutes, so one process does not rename a directory another is appending to.
 

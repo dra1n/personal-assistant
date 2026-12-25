@@ -1,17 +1,16 @@
 (ns pa.session.recovery
   "Crash recovery: at startup, every `.live-*` directory is a session that was
-  never closed. Its content is all there; the only thing missing is its name.
+  never closed. Its content is all there; what is missing is its name and the
+  memories that closing it would have extracted.
 
-  Recovery is the save path, not a second implementation of it. This namespace
-  finds the orphans and rebuilds what the save path needs to know about each —
-  its conversation, message count and end time — then dispatches
-  :session/orphaned, which runs the same :session/name → :session/save a clean
-  quit does.
+  Recovery is the closing path, not a second implementation of it. This namespace
+  finds the orphans and rebuilds what closing cannot read for itself — the
+  message count and end time — then dispatches :session/orphaned, which extracts,
+  names and saves the session as leaving it with /new would have.
 
   A recovered session is saved and closed, never resumed. Reopening it would
   mean a crash loop reopens the same directory every boot."
   (:require [integrant.core :as ig]
-            [pa.runtime.replay :as replay]
             [pa.storage.events :as events]
             [pa.storage.session :as session]
             [taoensso.timbre :as log]))
@@ -42,7 +41,6 @@
     {:event/type :session/orphaned
      :session    (assoc (session/load-session dir)
                         :session/message-count (count (filter session/counts-as-message? log)))
-     :turns      (:conversation (replay/replay log))
      :ended-at   (:event/timestamp (peek log))
      :done       done}))
 
@@ -61,8 +59,8 @@
       (catch Exception e
         (log/warn e "session recovery failed" {:session/dir dir})))))
 
-;; The scan runs during init, the promotion in the background: naming is an LLM
-;; call per session, and startup should not wait on it.
+;; The scan runs during init, the promotion in the background: it makes LLM calls
+;; for each session, and startup should not wait on them.
 (defmethod ig/init-key :pa.session/recovery [_ {:keys [events dispatcher]}]
   (let [dirs (orphaned-dirs (:root events) (System/currentTimeMillis))]
     ;; Fill /load's picker with what is already saved; each promotion refreshes it.

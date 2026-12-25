@@ -46,12 +46,15 @@
 
 (deftest extraction-is-followed-by-the-name-or-the-save
   (let [extracted (fn [s ok?] (handle {:event/type :session/extracted :session s :turns turns
-                                       :extracted? ok? :then then}))]
+                                       :extracted? ok? :ended-at :then-ended :then then}))]
     (is (= {:session/name {:session (assoc unsaved :session/extracted-turns 4)
-                           :turns turns :ended-at :now :then then}}
-           (extracted unsaved true)))
+                           :turns turns :ended-at :then-ended :then then}
+            :session/mark-extracted {:session (assoc unsaved :session/extracted-turns 4)}}
+           (extracted unsaved true))
+        "marked before the naming call, in case the process dies during it")
+    (is (= [:session/name] (keys (extracted unsaved false))))
     (is (= {:session/save {:session (assoc saved :session/extracted-turns 4)
-                           :ended-at :now :then then}}
+                           :ended-at :then-ended :then then}}
            (extracted saved true)))
     (is (= saved (get-in (extracted saved false) [:session/save :session]))
         "a failed extraction is not marked done, so the next close retries it")))
@@ -60,8 +63,19 @@
   (let [fx (handle {:event/type :session/left :event/id :e1 :session saved})]
     (is (= #{:e1} (get-in fx [:db :sessions/closing])))
     (is (= saved (get-in fx [:session/read :session])))
-    (is (= {:event/type :session/closed :closing/id :e1}
+    (is (= {:event/type :session/closed :closing/id :e1 :done nil}
            (get-in fx [:session/read :reply :then])))))
+
+(deftest an-orphan-closes-like-a-session-that-was-left
+  (let [fx (handle {:event/type :session/orphaned :event/id :e1 :session unsaved
+                    :ended-at :last-used :done :promise})]
+    (is (= #{:e1} (get-in fx [:db :sessions/closing])) "an exit waits for it")
+    (is (= unsaved (get-in fx [:session/read :session])))
+    (is (= {:event/type :session/closing-read :ended-at :last-used
+            :then {:event/type :session/closed :closing/id :e1 :done :promise}}
+           (get-in fx [:session/read :reply])))
+    (is (= :last-used (get-in (closing unsaved :ended-at :last-used)
+                              [:extraction/classify :then :ended-at])))))
 
 (deftest save-decides-by-what-the-session-is
   (let [save   (fn [s name] (handle {:event/type :session/save-read :event/id 1

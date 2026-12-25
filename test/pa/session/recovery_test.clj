@@ -8,6 +8,7 @@
             [integrant.core :as ig]
             [pa.llm.provider :as provider]
             [pa.runtime.dispatcher]
+            [pa.runtime.executor :as executor]
             [pa.runtime.handlers]
             [pa.session.effects]
             [pa.session.handlers]
@@ -18,6 +19,7 @@
   (:import [java.time Instant]))
 
 (def ^:dynamic *home* nil)
+(def ^:dynamic *memories* nil)
 
 (defn- root [] (str (io/file *home* "events")))
 
@@ -33,7 +35,8 @@
                          (make-array java.nio.file.attribute.FileAttribute 0)))
           before @db/db]
       (.mkdirs (io/file home "events"))
-      (binding [*home* (str home)]
+      (reset! db/db db/initial-db)
+      (binding [*home* (str home) *memories* (atom [])]
         (try (f) (finally (reset! db/db before)
                           (delete-tree! home)))))))
 
@@ -67,7 +70,9 @@
   (f store)."
   [llm f]
   (let [store      (ig/init-key :storage/events {:fs {:root *home*}})
-        dispatcher (ig/init-key :pa.runtime/dispatcher {:events store :llm llm})
+        dispatcher (ig/init-key :pa.runtime/dispatcher
+                                {:events store :llm llm
+                                 :memory {:write-memory! #(do (swap! *memories* conj %) %)}})
         component  (ig/init-key :pa.session/recovery {:events store :dispatcher dispatcher})]
     (try
       (is (not= ::timed-out (deref (:worker component) 5000 ::timed-out)))
@@ -77,13 +82,18 @@
         (async/close! (:channel dispatcher))))))
 
 (defn- naming-llm
-  "Names every session by the opening question, recording the calls."
-  [calls]
+  "Names every session by the opening question, recording the naming calls, and
+  extracts one memory from each, recording what it was given."
+  [calls & [extractions]]
   (reify provider/LLMProvider
     (invoke [_ messages _]
-      (swap! calls conj (:content (last messages)))
-      {:content "{\"title\":\"Named by the model\",\"slug\":\"named-by-the-model\"}"
-       :tool-calls []})
+      (if (str/starts-with? (:content (first messages)) "You name a conversation")
+        (do (swap! calls conj (:content (last messages)))
+            {:content "{\"title\":\"Named by the model\",\"slug\":\"named-by-the-model\"}"
+             :tool-calls []})
+        (do (some-> extractions (swap! conj (:content (last messages))))
+            {:content "{\"ephemeral\":[{\"title\":\"T\",\"summary\":\"S\"}],\"permanent\":[]}"
+             :tool-calls []})))
     (stream [_ _ _ _] (throw (ex-info "recovery must not stream" {})))))
 
 (deftest an-orphan-is-promoted-through-the-naming-path
@@ -106,6 +116,38 @@
         (testing "and is closed, not resumed"
           (is (nil? ((:current store))))
           (is (empty? (:conversation (db/current-db)))))))))
+
+(deftest an-orphans-memories-are-extracted-once
+  (let [dir         (orphan! "2026-09-04T14-32" (exchange "Why does WAL block writers?"))
+        id          (:session/id (session/read-metadata dir))
+        extractions (atom [])]
+    (with-recovery (naming-llm (atom []) extractions)
+      (fn [_]
+        (let [metadata (session/read-metadata (first (session/saved-dirs (root))))]
+          (is (= 2 (:session/extracted-turns metadata)))
+          (is (= [(str id)] (map :memory/session-id @*memories*))))))
+    (is (= 1 (count @extractions)))))
+
+(deftest a-crash-while-naming-does-not-extract-twice
+  (let [dir (orphan! "2026-09-04T14-32" (exchange "Why does WAL block writers?"))]
+    (executor/execute-effect :session/mark-extracted
+                             {:session (assoc (session/load-session dir)
+                                              :session/extracted-turns 2)} {})
+    (is (session/provisional? (session/load-session dir)) "still an orphan")
+    (let [calls (atom []) extractions (atom [])]
+      (with-recovery (naming-llm calls extractions)
+        (fn [_]
+          (is (empty? @extractions))
+          (is (= 1 (count @calls)) "but it is still named")
+          (is (= 1 (count (session/saved-dirs (root))))))))))
+
+(deftest an-orphan-that-cannot-be-extracted-is-saved-and-left-unmarked
+  (orphan! "2026-09-04T14-32" (exchange "Why does WAL block writers?"))
+  (with-recovery nil
+    (fn [_]
+      (is (= 0 (:session/extracted-turns
+                (session/read-metadata (first (session/saved-dirs (root))))))
+          "so closing it after a /load tries again"))))
 
 (deftest several-orphans-are-promoted-oldest-first
   (orphan! "2026-09-05T09-00" (exchange "second question"))

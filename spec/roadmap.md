@@ -1839,7 +1839,8 @@ mutable at runtime rather than fixed at init.
   directories. Each one is a session that was never closed, and its content is
   all there — promote it by running the normal naming pass over its
   `events.edn` and renaming it, exactly as a clean quit would have. Recovery is
-  therefore the same code path as saving, not a second one.
+  therefore the same code path as saving, not a second one. As built it is the
+  whole closing path, so a recovered session has its memories extracted too.
 - [x] A promoted session must not be silently resumed as the active one: it is
   saved and closed, and the client starts fresh or picks it with `/load`.
   Resuming a crashed session automatically means a crash loop reopens the same
@@ -2282,10 +2283,10 @@ write to, and a rule for when that session ends.
   so a dropped connection does not end a conversation. That grace period is about
   *when a session ends*, not a stand-in for a session boundary, and it changes
   nothing about what extraction reads.
-- [ ] Decide whether crash recovery should extract memories. Today it names and
-  saves a recovered session without extracting, so those memories are only
-  written if the session is later loaded and closed again. A daemon that crashes
-  and restarts unattended makes that case more common.
+- [ ] Decide when a session that was already saved, then continued, is extracted
+  after a crash. Crash recovery extracts, names and saves unsaved sessions; a
+  saved one is not an orphan, so turns added since its last close are extracted
+  only the next time it is loaded and closed.
 - [ ] `ada stop` closes the active session and waits for sessions still closing in
   the background, as quitting does today.
 - [ ] Decide what `/load` and `/save` mean with two clients attached. Phase 10
