@@ -15,6 +15,9 @@
 (s/def :memory/tags       (s/coll-of string? :kind vector?))
 (s/def :memory/path       string?)
 (s/def :memory/created-at inst?)
+;; The session a memory was extracted from — what makes "why does it believe
+;; this?" answerable. Absent on notes and on memories from before sessions.
+(s/def :memory/session-id string?)
 
 (s/def ::record
   (s/keys :req [:memory/id
@@ -23,14 +26,16 @@
                 :memory/summary
                 :memory/created-at]
           :opt [:memory/tags
-                :memory/path]))
+                :memory/path
+                :memory/session-id]))
 
 (s/def ::input
   (s/keys :req [:memory/type
                 :memory/title
                 :memory/summary]
           :opt [:memory/tags
-                :memory/path]))
+                :memory/path
+                :memory/session-id]))
 
 ;; ---------------------------------------------------------------------------
 ;; Constructor
@@ -43,6 +48,7 @@
 ;; Optional fields supplied by caller:
 ;;   :memory/tags     — vector of strings
 ;;   :memory/path     — set by writer after persisting
+;;   :memory/session-id — the session it was extracted from
 ;;
 ;; Generated fields (always stamped by make, cannot be overridden):
 ;;   :memory/id         — random UUID string

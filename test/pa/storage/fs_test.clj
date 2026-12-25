@@ -69,10 +69,13 @@
       (is (map? (#'pa.config/load-settings (str f) {}))
           "template must stay readable by pa.config at startup"))))
 
-(deftest bootstrap-creates-event-log
-  (testing "empty events.edn is created"
+(deftest bootstrap-creates-no-event-log
+  (testing "events/ is created empty — sessions make their own directories, and
+            nothing creates or expects a top-level events.edn"
     (fs/bootstrap! *tmp-root*)
-    (is (.exists (io/file *tmp-root* "events" "events.edn")))))
+    (let [events-dir (io/file *tmp-root* "events")]
+      (is (.isDirectory events-dir))
+      (is (empty? (seq (.listFiles events-dir)))))))
 
 (deftest bootstrap-is-idempotent
   (testing "running bootstrap twice does not overwrite existing files"

@@ -3,6 +3,11 @@
             [pa.runtime.coeffects :as coeffects]
             [pa.runtime.events :as events]
             [pa.runtime.registry :as registry]
+            ;; :extraction/run hands over to these; without them registered, a
+            ;; shutdown would wait out its timeout.
+            [pa.session.effects]
+            [pa.session.handlers]
+            [pa.state.queries :as queries]
             [pa.state.transitions :as tr]
             [pa.storage.history :as history]
             [pa.tools.registry :as tools]))
@@ -92,7 +97,9 @@
                       [coeffects/memories-interceptor coeffects/mentions-interceptor]
                       (fn [{:keys [db event memories mentions]}]
                         (let [content    (:content event)
-                              db'        (tr/add-conversation-entry db {:role :user :content content})
+                              db'        (-> db
+                                             (tr/add-conversation-entry {:role :user :content content})
+                                             tr/begin-turn)
                               entry      (history/make-entry content)
                               duplicate? (= content (:history/text (last (:ui/history db))))]
                           (cond-> {:db          (if duplicate? db' (tr/append-history db' entry))
@@ -137,7 +144,7 @@
 
 (registry/reg-handler :mcp/prompt-resolved
                       (fn [{:keys [db event]}]
-                        (let [db' (reduce tr/add-conversation-entry db (:messages event))]
+                        (let [db' (tr/begin-turn (reduce tr/add-conversation-entry db (:messages event)))]
                           {:db          db'
                            :event/store event
                            :llm/invoke  {:messages (assemble-for db' [])
@@ -161,7 +168,9 @@
 
 (registry/reg-handler :assistant/response
                       (fn [{:keys [db event]}]
-                        {:db          (tr/add-conversation-entry db {:role :assistant :content (:content event)})
+                        {:db          (-> db
+                                          (tr/add-conversation-entry {:role :assistant :content (:content event)})
+                                          tr/end-turn)
                          :event/store event
                          :trace       {:event/type :assistant/response}}))
 
@@ -247,14 +256,16 @@
 ;; Memory extraction
 ;; ---------------------------------------------------------------------------
 
+;; The process is ending, so the active session is too: close it — extract, then
+;; name and save — and report :extraction/done once it is on disk under its name.
+;; What to extract comes from the session's own log, never from :conversation,
+;; which /clear empties and a resumed session fills with turns already extracted.
 (registry/reg-handler :extraction/run
-                      (fn [{:keys [db event]}]
-                        (let [turns (:conversation db)
-                              done  (:done event)
-                              quit? (:quit? event)]
-                          (if (seq turns)
-                            {:extraction/classify {:turns turns :done done :quit? quit?}}
-                            {:dispatch {:event/type :extraction/done :done done :quit? quit?}}))))
+                      (fn [{:keys [event]}]
+                        {:session/read {:reply {:event/type :session/closing-read
+                                                :then       {:event/type :extraction/done
+                                                             :done       (:done event)
+                                                             :quit?      (:quit? event)}}}}))
 
 (registry/reg-handler :extraction/write-memory
                       (fn [{:keys [event]}]
@@ -272,9 +283,26 @@
 ;; in db lets pa.ui.app see it via the normal :runtime/db-updated subscription
 ;; and only then quit the charm program, so extraction's log lines land in the
 ;; still-live UI instead of firing after the terminal has already torn down.
+;;
+;; A session left by /load or /new may still be closing in the background. Exiting
+;; would cut its extraction short, so the exit waits for it.
+(defn- exit [db {:keys [done quit?]}]
+  (when done (deliver done :ok))
+  (cond-> db quit? (assoc :app/quit-ready? true)))
+
 (registry/reg-handler :extraction/done
                       (fn [{:keys [db event]}]
-                        (when-let [p (:done event)]
-                          (deliver p :ok))
-                        (cond-> {}
-                          (:quit? event) (assoc :db (assoc db :app/quit-ready? true)))))
+                        (cond
+                          (queries/sessions-closing? db) {:db (tr/await-closing db event)}
+                          (:quit? event)                 {:db (exit db event)}
+                          :else                          (do (exit db event) {}))))
+
+(registry/reg-handler :session/closed
+                      (fn [{:keys [db event]}]
+                        ;; The same exception as above: recovery is waiting.
+                        (some-> (:done event) (deliver :ok))
+                        (let [db' (tr/remove-closing db (:closing/id event))]
+                          {:db (if (queries/sessions-closing? db')
+                                 db'
+                                 (reduce exit (tr/clear-exits-waiting db')
+                                         (queries/exits-waiting db')))})))

@@ -3,7 +3,8 @@
             [clojure.spec.alpha :as s]
             [clojure.string :as str]
             [next.jdbc :as jdbc]
-            [next.jdbc.result-set :as rs])
+            [next.jdbc.result-set :as rs]
+            [pa.spec :as spec])
   (:import [java.time Instant]))
 
 ;; ---------------------------------------------------------------------------
@@ -20,16 +21,18 @@
    :title      (:memory/title record)
    :summary    (:memory/summary record)
    :tags       (pr-str (or (:memory/tags record) []))
-   :created_at (.toEpochMilli ^Instant (:memory/created-at record))})
+   :created_at (.toEpochMilli ^Instant (:memory/created-at record))
+   :session_id (:memory/session-id record)})
 
 (defn- row->record [row]
-  {:memory/id         (:id row)
-   :memory/path       (:path row)
-   :memory/type       (keyword (:type row))
-   :memory/title      (:title row)
-   :memory/summary    (:summary row)
-   :memory/tags       (edn/read-string (:tags row))
-   :memory/created-at (Instant/ofEpochMilli (:created_at row))})
+  (cond-> {:memory/id         (:id row)
+           :memory/path       (:path row)
+           :memory/type       (keyword (:type row))
+           :memory/title      (:title row)
+           :memory/summary    (:summary row)
+           :memory/tags       (edn/read-string (:tags row))
+           :memory/created-at (Instant/ofEpochMilli (:created_at row))}
+    (:session_id row) (assoc :memory/session-id (:session_id row))))
 
 (def ^:private opts {:builder-fn rs/as-unqualified-lower-maps})
 
@@ -45,10 +48,10 @@
   [ds record]
   (let [row (record->row record)]
     (jdbc/execute! ds
-      ["INSERT OR REPLACE INTO memories (id, path, type, title, summary, tags, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)"
+      ["INSERT OR REPLACE INTO memories (id, path, type, title, summary, tags, created_at, session_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
        (:id row) (:path row) (:type row) (:title row)
-       (:summary row) (:tags row) (:created_at row)])
+       (:summary row) (:tags row) (:created_at row) (:session_id row)])
     (jdbc/execute! ds ["DELETE FROM memories_fts WHERE id = ?" (:id row)])
     (jdbc/execute! ds
       ["INSERT INTO memories_fts (id, title, summary, tags) VALUES (?, ?, ?, ?)"
@@ -61,7 +64,7 @@
 (s/def :query/text  string?)
 (s/def :query/types (s/coll-of keyword? :kind set?))
 (s/def :query/limit pos-int?)
-(s/def ::query (s/keys :req [:query/text :query/limit] :opt [:query/types]))
+(s/def ::query (s/keys :req [:query/text] :opt [:query/limit :query/types]))
 
 ;; ---------------------------------------------------------------------------
 ;; Queries
@@ -139,8 +142,9 @@
 
 (defn retrieve
   "Combined recency + keyword retrieval with relevance decay scoring.
-  Query: {:query/text <string> :query/limit <int> :query/types <keyword-set, optional>}"
-  [ds {:query/keys [text types limit] :or {limit 10}}]
+  Query: {:query/text <string> :query/limit <int, default 10> :query/types <keyword-set, optional>}"
+  [ds {:query/keys [text types limit] :or {limit 10} :as query}]
+  {:pre [(spec/validate! ::query query)]}
   (let [headroom (* limit 3)
         kw-recs  (if (seq text) (by-keyword ds text headroom) [])
         kw-ids   (set (map :memory/id kw-recs))

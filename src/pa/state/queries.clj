@@ -14,6 +14,30 @@
   [db]
   (:conversation db))
 
+(defn current-session
+  "The active session as {:id :title :path :provisional?}, or nil when none is
+  open yet."
+  [db]
+  (:session/current db))
+
+(defn turn-in-flight?
+  "Is the assistant still working on a turn?"
+  [db]
+  (boolean (:turn/in-flight? db)))
+
+(defn sessions-closing?
+  "Is a session that was switched away from still being saved?"
+  [db]
+  (boolean (seq (:sessions/closing db))))
+
+(defn exits-waiting [db]
+  (:app/exits-waiting db))
+
+(defn saved-sessions
+  "The saved sessions, newest first, as session values without their events."
+  [db]
+  (:sessions/saved db))
+
 (defn tasks
   "Return the tasks map."
   [db]

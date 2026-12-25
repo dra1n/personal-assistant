@@ -86,3 +86,22 @@
     (is (nil? (sources/active {:input "read @arch" :resources []})))
     (is (nil? (sources/active {:input "read @arch"})))
     (is (= "/" (:trigger (sources/active {:input "/hel"}))))))
+
+;; ---------------------------------------------------------------------------
+;; Saved sessions, offered as /load's argument
+
+(def ^:private sessions-db
+  {:sessions/saved [{:session/dir "/e/2026-09-05T10-00-wal-locks" :session/title "WAL locks"
+                     :session/message-count 4}
+                    {:session/dir "/e/2026-09-04T10-00-trip-plan" :session/title "Trip plan"
+                     :session/message-count 2}]})
+
+(deftest load-opens-the-session-picker
+  (let [source #(sources/active {:input % :db sessions-db})]
+    (is (= "/" (:trigger (source "/load"))) "still choosing a command")
+    (is (= ["2026-09-05T10-00-wal-locks" "2026-09-04T10-00-trip-plan"]
+           (labels (selector/matches (source "/load ") "/load "))))
+    (is (= ["/load 2026-09-04T10-00-trip-plan"]
+           (map :insert (selector/matches (source "/load trip") "/load trip"))))
+    (is (nil? (source "/load 2026-09-04T10-00-trip-plan ")) "closes once completed")
+    (is (nil? (sources/active {:input "/load " :db {}})) "nothing saved, nothing to pick")))

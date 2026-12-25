@@ -40,15 +40,67 @@
   [db]
   (assoc db :conversation []))
 
+(defn set-conversation
+  "Replace the whole conversation, as /load does with a replayed session's."
+  [db conversation]
+  (assoc db :conversation (vec conversation)))
+
+(defn begin-turn
+  "Mark a turn as awaiting its final assistant response. Until end-turn, replies
+  and tool results still to come belong to the active session."
+  [db]
+  (assoc db :turn/in-flight? true))
+
+(defn end-turn [db]
+  (assoc db :turn/in-flight? false))
+
+(defn set-current-session
+  "Record which session is active: one just created, one switched to, or nil when
+  none is open."
+  [db session]
+  (assoc db :session/current session))
+
+(defn rename-current-session
+  "Record a session's new name, title and path, if it is still the active one. A
+  session can finish saving after it was switched away from."
+  [db session]
+  (cond-> db
+    (and session (= (:id session) (get-in db [:session/current :id])))
+    (assoc :session/current session)))
+
+(defn add-closing [db id]
+  (update db :sessions/closing (fnil conj #{}) id))
+
+(defn remove-closing [db id]
+  (update db :sessions/closing disj id))
+
+(defn await-closing
+  "Hold a finished shutdown's event until no session is closing."
+  [db event]
+  (update db :app/exits-waiting (fnil conj []) event))
+
+(defn clear-exits-waiting [db]
+  (assoc db :app/exits-waiting []))
+
+(defn set-saved-sessions
+  "Record the saved sessions, newest first, for /load's picker."
+  [db sessions]
+  (assoc db :sessions/saved (vec sessions)))
+
+;; Not called yet; drop the ignore once they are.
+#_{:clj-kondo/ignore [:clojure-lsp/unused-public-var]}
 (defn set-ui [db ui-map]
   (assoc db :ui ui-map))
 
+#_{:clj-kondo/ignore [:clojure-lsp/unused-public-var]}
 (defn update-ui [db f & args]
   (apply update db :ui f args))
 
+#_{:clj-kondo/ignore [:clojure-lsp/unused-public-var]}
 (defn set-task [db id value]
   (assoc-in db [:tasks id] value))
 
+#_{:clj-kondo/ignore [:clojure-lsp/unused-public-var]}
 (defn remove-task [db id]
   (update db :tasks dissoc id))
 

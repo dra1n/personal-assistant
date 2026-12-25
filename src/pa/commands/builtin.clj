@@ -7,8 +7,10 @@
 
   Loaded for its registration side effects — required by pa.system at startup
   and by tests that exercise command dispatch."
-  (:require [pa.commands.registry :as registry]
-            [pa.state.queries :as queries]))
+  (:require [clojure.string :as str]
+            [pa.commands.registry :as registry]
+            [pa.state.queries :as queries]
+            [pa.storage.session :as session]))
 
 (registry/reg-command
  {:command     "help"
@@ -38,3 +40,33 @@
   :description "Start a fresh conversation context (persisted events are kept)"
   :arg-spec    {:kind :none}
   :->event     (fn [_] {:event/type :conversation/clear})})
+
+(registry/reg-command
+ {:command     "save"
+  :description "Save this session, or rename it, and keep going"
+  :arg-spec    {:kind :free-text :placeholder "[name]"}
+  :->event     (fn [args] {:event/type :session/save-requested
+                           :name       (not-empty (str/trim (:text args)))})})
+
+(registry/reg-command
+ {:command     "load"
+  :description "Save this session and continue an earlier one"
+  :arg-spec    {:kind        :select
+                :placeholder "<session>"
+                :options-fn  (fn [db]
+                               (mapv (fn [s] {:label (or (:session/title s) (session/dir-name s))
+                                              :value (session/dir-name s)})
+                                     (queries/saved-sessions db)))}
+  :->event     (fn [args] {:event/type :session/load-requested :name (:value args)})})
+
+(registry/reg-command
+ {:command     "sessions"
+  :description "List saved sessions"
+  :arg-spec    {:kind :none}
+  :->event     (fn [_] {:event/type :session/list-requested :show? true})})
+
+(registry/reg-command
+ {:command     "new"
+  :description "Save this session and start a fresh one"
+  :arg-spec    {:kind :none}
+  :->event     (fn [_] {:event/type :session/new-requested})})
