@@ -3,9 +3,10 @@
             [pa.runtime.coeffects :as coeffects]
             [pa.runtime.events :as events]
             [pa.runtime.registry :as registry]
-            ;; Registers :session/close, which :extraction/run cannot do without:
-            ;; an unhandled one would leave shutdown waiting on its timeout.
+            ;; :extraction/run hands over to these; without them registered, a
+            ;; shutdown would wait out its timeout.
             [pa.session.effects]
+            [pa.session.handlers]
             [pa.state.queries :as queries]
             [pa.state.transitions :as tr]
             [pa.storage.history :as history]
@@ -261,9 +262,10 @@
 ;; which /clear empties and a resumed session fills with turns already extracted.
 (registry/reg-handler :extraction/run
                       (fn [{:keys [event]}]
-                        {:session/close {:then {:event/type :extraction/done
-                                                :done       (:done event)
-                                                :quit?      (:quit? event)}}}))
+                        {:session/read {:reply {:event/type :session/closing-read
+                                                :then       {:event/type :extraction/done
+                                                             :done       (:done event)
+                                                             :quit?      (:quit? event)}}}}))
 
 (registry/reg-handler :extraction/write-memory
                       (fn [{:keys [event]}]
@@ -294,10 +296,6 @@
                           (queries/sessions-closing? db) {:db (tr/await-closing db event)}
                           (:quit? event)                 {:db (exit db event)}
                           :else                          (do (exit db event) {}))))
-
-(registry/reg-handler :session/closing
-                      (fn [{:keys [db event]}]
-                        {:db (tr/add-closing db (:closing/id event))}))
 
 (registry/reg-handler :session/closed
                       (fn [{:keys [db event]}]

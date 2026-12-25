@@ -8,6 +8,7 @@
   not rename the directory it was replayed from."
   (:require [clojure.string :as str]
             [pa.runtime.registry :as registry]
+            [pa.session.naming :as naming]
             [pa.state.queries :as queries]
             [pa.state.transitions :as tr]
             [pa.storage.session :as session]))
@@ -40,14 +41,74 @@
                          :trace        {:event/type :session/named
                                         :session/slug (:slug event)}}))
 
-;; Extraction is over, so the session can take its name. Only a session whose
-;; extraction ran is marked as extracted; otherwise the next close tries again.
+;; ---------------------------------------------------------------------------
+;; Closing a session: extract, then name and save
+;;
+;;   :session/read → :session/closing-read → :extraction/classify
+;;                 → :session/extracted    → :session/name or :session/save
+;;
+;; Quit, SIGTERM, /load and /new all end a session this way. :then is the event
+;; that reports it finished, and every path has to lead to it: a shutdown may be
+;; waiting. The rename comes last, so a crash at any point leaves either an
+;; ordinary orphan for the next startup to recover or a saved session whose turns
+;; are not marked extracted.
+;; ---------------------------------------------------------------------------
+
+(defn- finish
+  "The effects that put a closed session on disk under its name."
+  [s turns now then]
+  (if (session/provisional? s)
+    {:session/name {:session s :turns turns :ended-at now :then then}}
+    {:session/save {:session s :ended-at now :then then}}))
+
+(registry/reg-handler :session/closing-read
+                      (fn [{:keys [event now]}]
+                        (let [{:keys [turns error? then] s :session} event
+                              fresh (vec (drop (:session/extracted-turns s 0) turns))]
+                          (cond
+                            (or (nil? s) error?)
+                            {:dispatch then}
+
+                            (seq fresh)
+                            (cond-> {:extraction/classify
+                                     {:turns      fresh
+                                      :session-id (some-> (:session/id s) str)
+                                      :then       {:event/type :session/extracted
+                                                   :session    s
+                                                   :turns      turns
+                                                   :then       then}}}
+                              ;; Complete on disk but for its sidecar, which need
+                              ;; not wait for the model.
+                              (not (session/provisional? s))
+                              (assoc :session/save {:session s :ended-at now}))
+
+                            (session/provisional? s)
+                            (finish s turns now then)
+
+                            ;; Opened and left without a word: nothing changed.
+                            :else
+                            {:dispatch then}))))
+
+;; Only a session whose extraction ran is marked as extracted; otherwise the next
+;; close tries again.
 (registry/reg-handler :session/extracted
-                      (fn [{:keys [event]}]
-                        {:session/finish {:session (cond-> (:session event)
-                                                     (:extracted? event)
-                                                     (assoc :session/extracted-turns (:turn-count event)))
-                                          :then    (:then event)}}))
+                      (fn [{:keys [event now]}]
+                        (let [{:keys [turns extracted? then] s :session} event]
+                          (finish (cond-> s
+                                    extracted? (assoc :session/extracted-turns (count turns)))
+                                  turns now then))))
+
+;; A session was switched away from. It closes in the background, and an exit
+;; waits for it (see :extraction/done).
+(registry/reg-handler :session/left
+                      (fn [{:keys [db event]}]
+                        (let [id (:event/id event)]
+                          {:db (tr/add-closing db id)
+                           :session/read
+                           {:session (:session event)
+                            :reply   {:event/type :session/closing-read
+                                      :then       {:event/type :session/closed
+                                                   :closing/id id}}}})))
 
 (defn- current-view
   "What runtime state records about the active session."
@@ -82,7 +143,37 @@
 
 (registry/reg-handler :session/save-requested
                       (fn [{:keys [event]}]
-                        {:session/checkpoint {:name (:name event)}}))
+                        {:session/read {:reply {:event/type :session/save-read
+                                                :name       (:name event)}}}))
+
+;; An unsaved session is named: as asked, or by the model. A saved one is renamed
+;; if a name was given, and otherwise keeps the one it has.
+(registry/reg-handler :session/save-read
+                      (fn [{:keys [db event]}]
+                        (let [{:keys [turns error? name] s :session} event
+                              slug (naming/sanitize-slug name)]
+                          (cond
+                            (nil? s)
+                            {:db (notify db event "Nothing to save yet")}
+
+                            error?
+                            {:db (notify db event "Could not read this session's log")}
+
+                            (session/provisional? s)
+                            {:session/name {:session s :turns turns :name name :announce? true}}
+
+                            slug
+                            {:session/rename {:session s :title name :slug slug}}
+
+                            name
+                            {:db (notify db event (str "Cannot make a session name out of "
+                                                       (pr-str name)))}
+
+                            :else
+                            {:session/save {:session s
+                                            :then    {:event/type :session/notice
+                                                      :text (str "Already saved as "
+                                                                 (session/dir-name s))}}}))))
 
 ;; ---------------------------------------------------------------------------
 ;; /sessions, and the list behind /load's picker

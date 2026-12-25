@@ -1,18 +1,17 @@
 (ns pa.session.effects
-  "Effects behind /save, /load, /sessions and /new. Naming and the rename itself
-  are :session/name and :session/save, in pa.runtime.executor; these decide when
-  to run them. They live apart because they replay logs, and pa.runtime.replay
-  already depends on the executor.
+  "The I/O behind /save, /load, /sessions, /new and quitting. Each effect does
+  one thing and reports it as an event; what happens next is decided in
+  pa.session.handlers. Naming and saving are :session/name and :session/save, in
+  pa.runtime.executor. These live apart because they replay logs, and
+  pa.runtime.replay already depends on the executor.
 
   Loaded for its registration side effects — required by pa.system at startup."
   (:require [clojure.string :as str]
             [pa.runtime.executor :as executor]
             [pa.runtime.replay :as replay]
-            [pa.session.naming :as naming]
             [pa.storage.events :as events]
             [pa.storage.session :as session]
-            [taoensso.timbre :as log])
-  (:import [java.time Instant]))
+            [taoensso.timbre :as log]))
 
 (defn- notice! [dispatch! text]
   (dispatch! {:event/type :session/notice :text text}))
@@ -84,108 +83,52 @@
           (notice! dispatch! (str "Could not load " name)))))))
 
 ;; ---------------------------------------------------------------------------
-;; Closing a session: extract, then name and save
-;;
-;;   :session/close → :extraction/classify → :session/extracted → :session/finish
-;;
-;; Quit, SIGTERM, /load and /new all end a session this way. The rename comes
-;; last, so a crash at any point leaves either an ordinary orphan for the next
-;; startup to recover or a saved session whose turns are not marked extracted.
+;; Reading and switching
 ;; ---------------------------------------------------------------------------
 
-(defn- close-session! [s then {:keys [dispatch!] :as ctx}]
-  (try
-    (let [turns (logged-turns s)
-          fresh (vec (drop (:session/extracted-turns s 0) turns))]
-      ;; An already saved session is complete on disk but for its sidecar, which
-      ;; need not wait for the model.
-      (when (and (seq fresh) (not (session/provisional? s)))
-        (session/save! s {:session/ended-at (Instant/now)}))
-      (cond
-        (seq fresh)
-        (executor/execute-effect :extraction/classify
-                                 {:turns      fresh
-                                  :session-id (some-> (:session/id s) str)
-                                  :then       {:event/type :session/extracted
-                                               :session    s
-                                               :turn-count (count turns)
-                                               :then       then}}
-                                 ctx)
+;; params: {:session <session value, or nil for the active one> :reply <event>}
+;; Dispatches :reply with :session and the :turns its log holds, so a handler can
+;; decide what to do about them. :session is nil when none is open, and :error?
+;; is set when the log cannot be read; a reply always comes, because a shutdown
+;; may be waiting on it.
+(defmethod executor/execute-effect :session/read
+  [_ {:keys [session reply]} {:keys [current-session dispatch!]}]
+  (let [s (or session (when current-session (current-session)))]
+    (dispatch!
+     (merge reply
+            {:session s}
+            (when s
+              (try
+                {:turns (logged-turns s)}
+                (catch Exception e
+                  (log/error e "could not read session" {:session/dir (:session/dir s)})
+                  {:error? true})))))))
 
-        (session/provisional? s)
-        (executor/execute-effect :session/finish {:session s :then then} ctx)
-
-        ;; Opened and left without a word: nothing about it has changed.
-        :else
-        (dispatch! then)))
-    (catch Exception e
-      (log/error e "could not close session" {:session/dir (:session/dir s)})
-      (dispatch! then))))
-
-(defmethod executor/execute-effect :session/close
-  [_ {:keys [then]} {:keys [current-session dispatch!] :as ctx}]
-  (if-let [s (when current-session (current-session))]
-    (close-session! s then ctx)
-    (dispatch! then)))
-
-(defmethod executor/execute-effect :session/finish
-  [_ {s :session then :then} {:keys [dispatch!] :as ctx}]
-  (let [params {:session s :ended-at (Instant/now) :then then}]
-    (if (session/provisional? s)
-      (if-let [turns (try (logged-turns s)
-                          (catch Exception e
-                            (log/error e "could not read session" {:session/dir (:session/dir s)})))]
-        (executor/execute-effect :session/name (assoc params :turns turns) ctx)
-        (dispatch! then))
-      (executor/execute-effect :session/save params ctx))))
-
+;; params: {:session <session value, or nil for none>}
+;; Moves the append path, and reports the session it moved away from.
 (defmethod executor/execute-effect :session/switch
-  [_ {target :session} {:keys [current-session switch-session! dispatch!] :as ctx}]
+  [_ {target :session} {:keys [current-session switch-session! dispatch!]}]
   (let [outgoing (current-session)]
     (when target
       (events/terminate-log! (session/events-path (:session/dir target))))
-    ;; Switch first: whatever goes wrong while closing the old session, new
-    ;; events must not land in it.
     (switch-session! target)
     (when outgoing
-      (let [id (random-uuid)]
-        (dispatch! {:event/type :session/closing :closing/id id})
-        (close-session! outgoing {:event/type :session/closed :closing/id id} ctx)))))
+      (dispatch! {:event/type :session/left :session outgoing}))))
 
-;; ---------------------------------------------------------------------------
-;; /save and /sessions
-;; ---------------------------------------------------------------------------
-
-(defmethod executor/execute-effect :session/checkpoint
-  [_ {:keys [name]} {:keys [current-session switch-session! dispatch!] :as ctx}]
-  (let [s (current-session)]
-    (cond
-      (nil? s)
-      (notice! dispatch! "Nothing to save yet")
-
-      (session/provisional? s)
-      (executor/execute-effect :session/name
-                               {:session s :turns (logged-turns s) :name name :announce? true}
-                               ctx)
-
-      (and name (not (naming/sanitize-slug name)))
-      (notice! dispatch! (str "Cannot make a session name out of " (pr-str name)))
-
-      ;; Asked for by name, so rename it. Without one a saved session keeps the
-      ;; name it has, and only its sidecar catches up.
-      name
+;; params: {:session <session value> :title <string> :slug <string>}
+;; Renames the active session, provided it is still the one that was meant.
+(defmethod executor/execute-effect :session/rename
+  [_ {:keys [session title slug]} {:keys [current-session switch-session! dispatch!]}]
+  (let [current (current-session)]
+    (if (= (:session/id session) (:session/id current))
       (try
-        (let [renamed (session/rename! s name (naming/sanitize-slug name))]
+        (let [renamed (session/rename! current title slug)]
           (switch-session! renamed)
           (dispatch! {:event/type :session/saved :session renamed :announce? true}))
         (catch Exception e
-          (log/warn e "could not rename session" {:session/dir (:session/dir s)})
-          (notice! dispatch! (str "Could not rename to " (pr-str name)))))
-
-      :else
-      (do (switch-session! (session/save! s {}))
-          (executor/execute-effect :session/list {} ctx)
-          (notice! dispatch! (str "Already saved as " (session/dir-name s)))))))
+          (log/warn e "could not rename session" {:session/dir (:session/dir current)})
+          (notice! dispatch! (str "Could not rename to " (pr-str title)))))
+      (notice! dispatch! "That session is no longer open"))))
 
 (defmethod executor/execute-effect :session/list
   [_ {:keys [show?]} {:keys [sessions-root dispatch!]}]

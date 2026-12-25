@@ -39,6 +39,11 @@
 ;;     :event/store — no-op; defined so Phase 2 is a drop-in
 ;;
 ;; MUTATION RULE: :db is the only permitted site for swap!/reset! on db/db.
+;;
+;; COMPOSITION RULE: an effect never executes another effect. It does its I/O and
+;; dispatches an event saying what it found; a handler decides what follows. An
+;; effect started from inside another is missing from the trace log, skips
+;; validation, and hides a decision where only an integration test can reach it.
 ;; ---------------------------------------------------------------------------
 
 (defmulti execute-effect

@@ -27,14 +27,15 @@
 ;; :extraction/run handler
 ;; ---------------------------------------------------------------------------
 
-(deftest extraction-run-closes-the-active-session
+(deftest extraction-run-starts-closing-the-active-session
   (testing "what to extract is the session's business, not :conversation's; the
             shutdown is reported done once the session is saved"
     (let [done (promise)
           fx   ((handler :extraction/run)
                 {:db {:conversation sample-turns}
                  :event {:event/type :extraction/run :done done :quit? true}})]
-      (is (= {:session/close {:then {:event/type :extraction/done :done done :quit? true}}}
+      (is (= {:session/read {:reply {:event/type :session/closing-read
+                                     :then {:event/type :extraction/done :done done :quit? true}}}}
              fx)))))
 
 ;; ---------------------------------------------------------------------------
