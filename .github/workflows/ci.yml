@@ -46,7 +46,16 @@ jobs:
         run: |
           clojure -P
           for module in protocol core ui-tui app-tui; do (cd "$module" && clojure -P -M:test); done
-      - run: bin/test
+      - name: Run the tests
+        shell: bash
+        run: bin/test 2>&1 | tee "$RUNNER_TEMP/test.log"
+      # The log is long. This puts what failed on the run's summary page.
+      - name: Show what failed
+        if: failure()
+        shell: bash
+        run: |
+          grep -E -A 8 '^(FAIL|ERROR) in|^Syntax error' "$RUNNER_TEMP/test.log" | cut -c 1-300 | head -n 60 |
+            awk '{ printf "%s%%0A", $0 }' | sed 's/^/::error title=Failed tests::/'
 
   package:
     name: Packaged core
