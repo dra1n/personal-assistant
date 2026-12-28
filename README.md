@@ -21,7 +21,21 @@ Start the app:
 clojure -M:run
 ```
 
-Press `Ctrl+C` to quit.
+Press `Ctrl+C` to quit. `bin/ada` does the same from any directory; link it into your `PATH`.
+
+### As a daemon
+
+The core can also run on its own, for clients to connect to. The terminal client does not
+connect to it yet, so stop one before opening the other.
+
+```sh
+ada start           # in the background
+ada status
+ada logs
+ada stop            # saves the open session first
+ada daemon          # in the foreground
+ada install-agent   # start at login and keep running (macOS)
+```
 
 ### Portal (data inspector)
 

@@ -73,8 +73,8 @@
       (try
         (or (aero/read-config f {:dotenv dotenv :settings ::self}) {})
         (catch Exception e
-          (throw (ex-info (str "Malformed user settings file: " path)
-                          {:path path} e))))
+          (throw (ex-info (str "Malformed user settings file: " path "\n" (ex-message e))
+                          {:pa/startup-error :config/malformed :path path} e))))
       {})))
 
 ;; #setting reaches into the user's settings file, so inside that same file it

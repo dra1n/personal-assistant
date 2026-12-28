@@ -44,11 +44,11 @@
         (take-while some? (iterate ex-cause e))))
 
 (defn start!
-  "Start a process's system. If it cannot start for a reason the person can put
-  right, say so and exit."
-  [config]
+  "Start a process's system, from a function that reads its config. If it cannot
+  start for a reason the person can put right, say so and exit."
+  [read-config]
   (try
-    (reset! state (ig/init config))
+    (reset! state (ig/init (read-config)))
     (catch Exception e
       (if-let [message (startup-error e)]
         (do (binding [*out* *err*] (println message))

@@ -5,10 +5,13 @@
  :deps {pa/app-tui {:local/root "app-tui"}}
 
  :aliases
- {:run   {:main-opts ["-m" "pa.app-tui"]}
+ {;; SQLite is a native library, which newer JVMs warn about.
+  :run   {:main-opts ["-m" "pa.app-tui"]
+          :jvm-opts  ["--enable-native-access=ALL-UNNAMED"]}
 
   ;; The core on its own, for clients to connect to.
-  :daemon {:main-opts ["-m" "pa.daemon"]}
+  :daemon {:main-opts ["-m" "pa.daemon"]
+           :jvm-opts  ["--enable-native-access=ALL-UNNAMED"]}
 
   :dev   {:extra-paths ["app-tui/dev"]
           :extra-deps  {nrepl/nrepl       {:mvn/version "1.7.0"}
@@ -18,6 +21,10 @@
   :nrepl {:main-opts ["-m" "nrepl.cmdline"
                       "--middleware" "[cider.nrepl/cider-middleware]"
                       "--port" "7888"]}
+
+  ;; clojure -T:build uber
+  :build {:deps       {io.github.clojure/tools.build {:mvn/version "0.10.13"}}
+          :ns-default build}
 
   ;; For editors, which look for tests under this alias.
   :test  {:extra-paths ["protocol/test" "core/test" "ui-tui/test" "app-tui/test"]

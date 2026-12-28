@@ -31,15 +31,15 @@ runtime state grows without bound over a month-long process.
 - [ ] Reconnect: a client that drops and re-`hello`s gets a snapshot consistent with the
       current `:db/rev`; interleaved deltas missed while disconnected do not corrupt the
       rendered conversation
-- [ ] No cross-client teardown: one client detaching leaves every
+- [x] No cross-client teardown: one client detaching leaves every
       other client's session untouched — the `:app/quit-ready?` regression, asserted directly
 - [ ] Boundary: `core` compiles and its full test suite passes with `de.timokramer/charm.clj`
       absent from its `deps.edn`
-- [ ] Stale `daemon.edn`: a file naming a dead pid is recovered from, not fatal — the client
+- [x] Stale `daemon.edn`: a file naming a dead pid is recovered from, not fatal — the client
       starts a fresh core and overwrites it
-- [ ] Autostart race: two clients starting concurrently end up attached to one core, and the
+- [x] Autostart race: two clients starting concurrently end up attached to one core, and the
       loser waits rather than erroring
-- [ ] Detach is not shutdown: a client disconnect leaves the dispatcher and scheduler running,
+- [x] Detach is not shutdown: a client disconnect leaves the dispatcher and scheduler running,
       quitting the last client closes the session at once but not mid-turn, a reconnect within
       10 minutes of a lost connection cancels the pending close, and a
       scheduler-raised notification survives having no clients
@@ -66,15 +66,15 @@ runtime state grows without bound over a month-long process.
 
 ### Behaviors
 
-- [ ] `ada daemon` runs the core in the foreground logging to stdout, with no UI namespace
+- [x] `ada daemon` runs the core in the foreground logging to stdout, with no UI namespace
       loaded and no terminal ownership assumed
 - [ ] `ada` with no subcommand attaches the TUI and autostarts a core when none is running,
       preserving today's single-command UX
-- [ ] `ada status`, `ada stop`, and `ada logs` each do something useful against a running core,
+- [x] `ada status`, `ada stop`, and `ada logs` each do something useful against a running core,
       and something legible against a stopped one
 - [ ] `ada stop` against a launchd-managed core detects the `KeepAlive` job and says so rather
       than appearing to do nothing
-- [ ] A failed autostart prints the tail of `<PA_HOME>/logs/daemon.log` rather than
+- [x] A failed autostart prints the tail of `<PA_HOME>/logs/daemon.log` rather than
       "connection refused"
 - [ ] A version mismatch between client and core produces an actionable message, not a transit
       decode error

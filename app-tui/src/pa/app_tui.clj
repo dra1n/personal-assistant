@@ -14,7 +14,7 @@
   ;; this flag, and the UI that would otherwise flip it comes near the end of
   ;; the graph — so every component in between would scribble over the frame.
   (logging/set-console! false)
-  (let [sys (system/start! (system-config))]
+  (let [sys (system/start! system-config)]
     (.addShutdownHook (Runtime/getRuntime)
                       (Thread. #(system/stop!)))
     (when-let [result (get-in sys [:pa.ui/terminal :result])]

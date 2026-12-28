@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Resolve the project root from this script's own location so `ada`
-# can be run from any directory (the deps.edn lives one level up from bin/).
+# The assistant's command line. Run `ada help` for what it can do.
 set -euo pipefail
 
 script="${BASH_SOURCE[0]}"
-# Follow symlinks so a symlinked `aria` on PATH still resolves correctly.
+# Follow symlinks, so that a link to this file on PATH still finds the project.
 while [ -h "$script" ]; do
   dir="$(cd -P "$(dirname "$script")" && pwd)"
   script="$(readlink "$script")"
@@ -12,5 +11,296 @@ while [ -h "$script" ]; do
 done
 project_root="$(cd -P "$(dirname "$script")/.." && pwd)"
 
-cd "$project_root"
-exec clojure -M:run
+home="${PA_HOME:-$HOME/.config/personal-assistant}"
+[[ $home == /* ]] || home="$PWD/$home"
+export PA_HOME="$home"
+daemon_edn="$home/daemon.edn"
+daemon_log="$home/logs/daemon.log"
+
+label="personal-assistant.ada"
+service="gui/$(id -u)/$label"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+
+# How long starting may take: MCP servers have 20 seconds each to connect, at once.
+start_seconds=90
+# Stopping saves the open session first, which may take the core two minutes.
+stop_seconds=150
+
+usage() {
+  cat <<TEXT
+Usage: ada [command]
+
+  (none)           open the assistant in this terminal
+  daemon           run the core in the foreground, without a user interface
+  start            run the core in the background, unless it is running
+  status           say whether the core is running
+  stop             stop the core, saving the open session
+  logs             follow the core's log
+  install-agent    start the core at login and keep it running (macOS)
+  uninstall-agent  undo install-agent
+TEXT
+}
+
+# --- the running core ---------------------------------------------------------
+
+# A number from daemon.edn. The file outlives a core that was killed.
+field() { sed -nE "s/.*:$1 ([0-9]+).*/\1/p" "$daemon_edn" 2>/dev/null || true; }
+
+command_of() { ps -o command= -p "$1" 2>/dev/null || true; }
+
+# A process that has ended still has a number until its parent takes notice (Z).
+alive() {
+  local state
+  state="$(ps -o stat= -p "$1" 2>/dev/null)" && [[ -n $state && $state != Z* ]]
+}
+
+# Sets pid and port. pid is empty unless the core is alive: its number may since
+# have gone to some other program.
+look() {
+  pid="$(field pid)"
+  port="$(field port)"
+  if [ -n "$pid" ] && { ! alive "$pid" || [[ "$(command_of "$pid")" != *java* ]]; }; then pid=""; fi
+  if [ -z "$pid" ]; then port=""; fi
+}
+
+# Is this the process launchd keeps running?
+managed() {
+  [ -n "$1" ] && command -v launchctl >/dev/null &&
+    launchctl print "$service" 2>/dev/null | grep -qE "^[[:space:]]*pid = $1\$"
+}
+
+log_tail() {
+  if [ -s "$daemon_log" ]; then
+    echo "The end of $daemon_log:" >&2
+    tail -n 20 "$daemon_log" >&2
+  fi
+}
+
+# --- commands -----------------------------------------------------------------
+
+run() { cd "$project_root" && exec clojure "$@"; }
+
+# Two of these at once start two cores, of which the lock refuses one. Both wait for
+# whichever core comes up.
+start() {
+  local deadline=$((SECONDS + start_seconds)) spawned=""
+  while [ $SECONDS -lt $deadline ]; do
+    look
+    if [ -n "$port" ]; then return 0; fi
+    if [ -n "$pid" ] && [[ "$(command_of "$pid")" != *pa.daemon* ]]; then
+      echo "The assistant is open in another terminal or a REPL (process $pid). Quit it first." >&2
+      return 1
+    fi
+    if [ -z "$pid" ]; then
+      if [ -z "$spawned" ]; then
+        mkdir -p "$home/logs"
+        : >"$daemon_log"
+        # Its own process group, so that neither Ctrl-C here nor closing this
+        # terminal reaches it.
+        set -m
+        nohup "$project_root/bin/ada" daemon --quiet >>"$daemon_log" 2>&1 </dev/null &
+        spawned=$!
+        set +m
+        disown "$spawned"
+      elif ! alive "$spawned"; then
+        # It may have lost the race to one that got the lock just now.
+        sleep 0.5
+        look
+        if [ -z "$pid" ]; then
+          echo "The core did not start." >&2
+          log_tail
+          return 1
+        fi
+      fi
+    fi
+    sleep 0.1
+  done
+  echo "The core did not start within $start_seconds seconds." >&2
+  log_tail
+  return 1
+}
+
+status() {
+  look
+  if [ -z "$pid" ]; then
+    echo "Not running."
+    return 1
+  elif [ -n "$port" ]; then
+    echo "Running: process $pid, port $port, started $(ps -o lstart= -p "$pid" | sed 's/ *$//')."
+    if managed "$pid"; then echo "launchd keeps it running."; fi
+  elif [[ "$(command_of "$pid")" == *pa.daemon* ]]; then
+    echo "Starting: process $pid."
+  else
+    echo "Open in a terminal or a REPL: process $pid. It does not accept clients."
+  fi
+}
+
+stop() {
+  look
+  if [ -z "$pid" ]; then
+    echo "Not running."
+    return 0
+  fi
+  if managed "$pid"; then
+    cat >&2 <<TEXT
+launchd keeps the core running, and would start it again at once. To stop it
+  until the next login:  launchctl bootout $service
+  for good:              ada uninstall-agent
+TEXT
+    return 1
+  fi
+  if [[ "$(command_of "$pid")" != *pa.daemon* ]]; then
+    echo "The assistant is open in a terminal or a REPL (process $pid). Quit it there." >&2
+    return 1
+  fi
+  echo "Stopping. An open session is saved first."
+  kill -TERM "$pid"
+  local deadline=$((SECONDS + stop_seconds))
+  while alive "$pid"; do
+    if [ $SECONDS -ge $deadline ]; then
+      echo "Process $pid is still running after $stop_seconds seconds. See: ada logs" >&2
+      return 1
+    fi
+    sleep 0.1
+  done
+  echo "Stopped."
+}
+
+logs() {
+  if [ ! -e "$home/logs/pa.log" ]; then
+    echo "There is no log yet in $home/logs." >&2
+    return 1
+  fi
+  exec tail -n 50 -F "$home/logs/pa.log"
+}
+
+# --- launchd ------------------------------------------------------------------
+
+xml() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' <<<"$1"; }
+
+# A java that can be run without this shell. A version manager's shim cannot, and
+# /usr/bin/java only looks for another one.
+find_java() {
+  local candidate
+  while read -r candidate; do
+    case "$candidate" in
+      */shims/*|/usr/bin/java) ;;
+      *) echo "$candidate"; return 0 ;;
+    esac
+  done < <(which -a java)
+  echo "$(java -XshowSettings:properties -version 2>&1 | sed -nE 's/^ *java\.home = (.*)/\1/p')/bin/java"
+}
+
+plist_text() {
+  cat <<TEXT
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$label</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$(xml "$1")</string>
+    <string>--enable-native-access=ALL-UNNAMED</string>
+    <string>-cp</string><string>$(xml "$home/app/ada.jar")</string>
+    <string>clojure.main</string><string>-m</string><string>pa.daemon</string><string>--quiet</string>
+  </array>
+  <!-- Where .env is read from. -->
+  <key>WorkingDirectory</key><string>$(xml "$home")</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PA_HOME</key><string>$(xml "$home")</string>
+    <!-- MCP servers are found through it. -->
+    <key>PATH</key><string>$(xml "$PATH")</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <!-- The core saves the open session before it ends. -->
+  <key>ExitTimeOut</key><integer>$stop_seconds</integer>
+  <key>StandardOutPath</key><string>$(xml "$daemon_log")</string>
+  <key>StandardErrorPath</key><string>$(xml "$daemon_log")</string>
+</dict>
+</plist>
+TEXT
+}
+
+# Variables this shell has and the agent will not: the API keys, and whatever
+# config.edn takes from the environment.
+missing_variables() {
+  local name
+  { echo OPENAI_API_KEY; echo ANTHROPIC_API_KEY
+    sed 's/;.*//' "$home/config.edn" 2>/dev/null | grep -oE '#env +"?[A-Za-z_][A-Za-z0-9_]*' | sed -E 's/#env +"?//'
+  } | sort -u | while read -r name; do
+    if [ -n "${!name:-}" ] && ! grep -qE "^(export )?$name=" "$home/.env" 2>/dev/null; then echo "$name"; fi
+  done
+}
+
+install_jar() {
+  (cd "$project_root" && clojure -T:build uber)
+  mkdir -p "$home/app" "$home/logs"
+  cp "$project_root/target/ada.jar" "$home/app/ada.jar.new"
+  # Renamed over the old one, which a running core still has open.
+  mv "$home/app/ada.jar.new" "$home/app/ada.jar"
+}
+
+install_agent() {
+  if ! command -v launchctl >/dev/null; then
+    echo "install-agent needs launchd, which only macOS has." >&2
+    return 1
+  fi
+  local java; java="$(find_java)"
+  if [ "${1:-}" = "--print" ]; then plist_text "$java"; return 0; fi
+
+  look
+  if [ -n "$pid" ] && ! managed "$pid"; then
+    echo "The assistant is running (process $pid). Stop it first: ada stop" >&2
+    return 1
+  fi
+  install_jar
+  launchctl bootout "$service" 2>/dev/null || true
+  mkdir -p "$(dirname "$plist")"
+  plist_text "$java" >"$plist"
+  # bootout returns before the old core has finished.
+  local deadline=$((SECONDS + stop_seconds))
+  until launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null; do
+    if [ $SECONDS -ge $deadline ]; then
+      launchctl bootstrap "gui/$(id -u)" "$plist"
+      return 1
+    fi
+    sleep 1
+  done
+  echo "Installed. The core starts at login, from $home/app/ada.jar."
+  echo "To update it, run this again."
+
+  local missing; missing="$(missing_variables)"
+  if [ -n "$missing" ]; then
+    echo
+    echo "launchd does not see this shell's variables. Add these, as NAME=value lines, to"
+    echo "$home/.env and make it readable only by you:"
+    sed 's/^/  /' <<<"$missing"
+    echo "Then: launchctl kickstart -k $service"
+  fi
+}
+
+uninstall_agent() {
+  if [ ! -e "$plist" ] && ! launchctl print "$service" >/dev/null 2>&1; then
+    echo "It is not installed."
+    return 0
+  fi
+  launchctl bootout "$service" 2>/dev/null || true
+  rm -f "$plist"
+  echo "Uninstalled. The core stops once it has saved the open session."
+}
+
+case "${1:-}" in
+  "")              run -M:run ;;
+  daemon)          shift; run -M:daemon "$@" ;;
+  start)           start && status ;;
+  status)          status ;;
+  stop)            stop ;;
+  logs)            logs ;;
+  install-agent)   shift; install_agent "$@" ;;
+  uninstall-agent) uninstall_agent ;;
+  help|-h|--help)  usage ;;
+  *)               usage >&2; exit 2 ;;
+esac

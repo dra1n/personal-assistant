@@ -44,7 +44,8 @@ fragment (`app-tui/resources/app-tui.edn`).
 ## Running
 
     bin/ada             # core and terminal client in one process
-    clojure -M:daemon   # the core alone, for clients to connect to
+    bin/ada daemon      # the core alone, for clients to connect to
+    bin/ada help        # start, status, stop, logs, install-agent
 
 One core per `PA_HOME`: a second, a REPL's included, is refused. To run one beside
 another, give it its own `PA_HOME`.

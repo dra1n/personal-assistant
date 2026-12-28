@@ -202,37 +202,32 @@ The one place the daemon changes user-visible semantics rather than plumbing.
 
 ### Group 6 — Process launch & lifecycle
 
-- [ ] `ada daemon` — run the core in the foreground, logging to stdout. The only true entry
-      point: everything else either spawns exactly this command or connects to something that
-      did, and nothing in `pa.daemon` may depend on who invoked it
-- [ ] `ada` with no subcommand keeps meaning "attach the TUI", autostarting a core if none is
-      running, so today's single-command UX survives the split
-- [ ] Sibling subcommands for what autostart cannot cover: `ada status`, `ada stop`, `ada logs`
-- [ ] Discovery via `<PA_HOME>/daemon.edn` — `{:pid :port :started-at :protocol-version}`, written at
-      startup and removed on clean halt. The client checks pid liveness before trusting it (a
-      `kill -9` leaves the file behind) and aborts on a protocol version mismatch with an actionable
-      message rather than a transit decode error
-- [ ] One connect function covering both paths: `daemon.edn` as the local fallback, and an
-      explicit host/port/secret from config for non-co-located clients, which cannot read the
-      host's filesystem. Writing both now is what stops a second connect path appearing later
-- [ ] Make the autostart race safe: an atomic `CREATE_NEW` / `FileLock` single-instance lock,
-      with the loser waiting for the winner's `daemon.edn` rather than failing
-- [ ] Spawn detached, redirect to `<PA_HOME>/logs/daemon.log`, poll for a successful
-      `:client/hello` on a bounded budget, and on timeout print the tail of that log —
-      "connection refused" after a silently crashed core is a miserable first run
-- [ ] `ada install-agent`: a launchd LaunchAgent (`RunAtLoad` + `KeepAlive`) invoking
-      `ada daemon`, logging to `<PA_HOME>/logs/daemon.log`. Set `ExitTimeOut` above the 120 s
-      a stopping core may spend extracting and naming, or launchd kills it halfway
-- [ ] Handle the `ada stop` / `KeepAlive` interaction: a managed core is restarted immediately,
-      so `ada stop` has to detect one and say so rather than appearing to do nothing
-- [ ] Package the core as an uberjar, or at least a precomputed classpath — a `KeepAlive` job
-      that re-resolves deps from a git checkout on every restart fails exactly when the
-      checkout is mid-edit. The installed artifact must not be the working tree
-- [ ] Keep the transport free of raw-socket assumptions so a web client's assets can later be
-      served from the same http-kit port
-- [ ] Tests: a `daemon.edn` naming a dead pid is recovered from, not fatal — the client starts
-      a fresh core and overwrites it; two clients starting concurrently end up attached to one
-      core, and the loser waits rather than erroring
+- [x] `ada daemon` — the core in the foreground, logging to stdout; `--quiet` leaves the log to
+      `pa.log`, which rotates, where `daemon.log` does not
+- [x] `ada start` — the core in the background, in a process group of its own, so neither `Ctrl-C`
+      nor closing the terminal reaches it. Waits until it accepts clients, and otherwise shows the
+      end of `<PA_HOME>/logs/daemon.log`, which holds only what starting printed
+- [x] `ada status`, `ada stop`, `ada logs`. In bash, so they answer at once. `ada stop` waits for
+      the open session to be saved, and signals only a process that is a daemon, since a dead
+      core's pid may have gone to something else
+- [x] The autostart race needs no lock of its own: both starts may spawn a core, the lock refuses
+      one, and both wait for whichever comes up
+- [x] `pa.client` in `ui-tui`: one connect function for `ADA_URL` with `ADA_SECRET`, for a core on
+      another machine, and for `daemon.edn`. Tells apart a core that is not running, a wrong
+      secret and another protocol version
+- [x] `clojure -T:build uber` — `target/ada.jar`, compiled; it accepts clients about 2 s after
+      starting
+- [x] `ada install-agent` / `uninstall-agent` — builds the jar, copies it to `<PA_HOME>/app` and
+      registers a LaunchAgent that runs that copy, never the checkout. launchd does not see the
+      shell's variables, so the agent reads `<PA_HOME>/.env`, and installing lists the variables
+      to put there. `ada stop` on a core launchd keeps running says how to stop it for real
+- [x] The transport stays plain http-kit, so assets can later be served from the same port
+- [x] Tests: `bin/ada` with real cores, including a stale file, two starts at once and a core that
+      cannot start
+
+Not tried: loading the agent into launchd. What it would run was run by hand, with only the
+environment it would have. Until Group 7 `ada` still starts its own core, so it is refused while a
+daemon runs, and `ada` does not call `ada start` yet.
 
 ### Group 7 — TUI as client
 
@@ -244,6 +239,7 @@ twice.
       charm `update-model` message types (`:runtime/db-updated`, `:llm/delta`,
       `:log/appended`) stay exactly as they are — that is the payoff for the seam already being
       in the right place
+- [ ] `ada` with no subcommand runs `ada start`, then the client
 - [ ] Keep an in-process mode for development: the same client code against direct channels, no
       socket. The REPL workflow must not require a running daemon
 - [ ] The in-process mode takes the single-instance lock (decision 11), and reports a running
