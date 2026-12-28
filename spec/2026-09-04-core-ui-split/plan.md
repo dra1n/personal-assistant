@@ -185,21 +185,20 @@ connect to it.
 
 The one place the daemon changes user-visible semantics rather than plumbing.
 
-- [ ] `/quit` and `Ctrl-C` in a client mean *detach*: the connection closes and the core keeps
-      running. Shutdown is `ada stop` (or `launchctl`) only. `/quit` does not exist yet; add it
-      in the client
-- [ ] The last client leaving closes the active session, through the same path as `/new`
-      (`:session/left`): at once after `:client/bye`, after 10 minutes when the connection was
-      lost, unless a client connects first. A turn in flight holds the close until it ends.
-      `ada stop` closes at once
-- [ ] A core that is never connected to needs no path of its own: recovery closes a crashed
-      session without a client, and nothing scheduled writes to `:conversation`. Assert it
-- [ ] No idle shutdown, ever: assert the core survives the last detach
-- [ ] Tests: a client disconnect leaves the dispatcher and scheduler running; a reconnect
-      inside the grace period cancels the pending close; a scheduler-raised notification
-      survives having no clients; quitting the last client closes the session at once, but not
-      mid-turn; one client detaching leaves every other client's session untouched (the
-      `:app/quit-ready?` regression, asserted directly)
+- [x] A client leaving is only that: the core keeps running, and stops when it is told to. Until
+      Group 7 the TUI is not a client, so quitting it still ends its process
+- [x] `/quit` in the TUI, the same as `Ctrl-C`. It is the client's own command, so `/help`, which
+      the core answers, does not list it
+- [x] The last client leaving closes the active session through the same path as `/new`: at once
+      after `:client/bye`, 10 minutes after a lost connection unless a client connects first.
+      `pa.runtime.clients` reports `:client/joined` and `:client/left`; the handlers in
+      `pa.session.handlers` decide
+- [x] A turn in flight holds the close until its reply is stored. Anything a client asked for that
+      opens a session after everyone has left, a slow `/load` for one, is closed as well
+- [x] A core nobody connects to needs no path of its own: no scheduler handler touches
+      `:conversation` or stores an event
+- [x] No idle shutdown
+- [x] Tests: all of the above, and a reminder reaching two clients
 
 ### Group 6 — Process launch & lifecycle
 

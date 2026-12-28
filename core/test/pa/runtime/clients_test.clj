@@ -11,6 +11,9 @@
             [pa.runtime.dispatcher]
             [pa.runtime.handlers]
             [pa.runtime.streams]
+            [pa.scheduler.handlers]
+            [pa.session.effects]
+            [pa.session.handlers]
             [pa.state.db :as db]
             [pa.state.transitions :as tr]
             [pa.storage.events])
@@ -106,8 +109,8 @@
 ;; ---------------------------------------------------------------------------
 
 (defn- with-core
-  "Calls f with a function that connects a client, and the streams, over a real
-  dispatcher and session log."
+  "Calls f with a function that connects a client, the streams, and dispatch!, over a
+  real dispatcher and session log."
   [f]
   (let [home       (.toFile (Files/createTempDirectory "pa-clients-" (make-array FileAttribute 0)))
         streams    (ig/init-key :pa.runtime/streams {})
@@ -115,7 +118,7 @@
         dispatcher (ig/init-key :pa.runtime/dispatcher {:events store :streams streams})
         {:keys [connect!]} (ig/init-key :pa.runtime/clients
                                         {:dispatcher dispatcher :streams streams})]
-    (try (f connect! streams)
+    (try (f connect! streams (:dispatch! dispatcher))
          (finally
            (async/close! (:channel dispatcher))
            (ig/halt-key! :pa.runtime/streams streams)
@@ -138,7 +141,7 @@
 
 (deftest a-message-from-one-client-reaches-all
   (with-core
-    (fn [connect! _]
+    (fn [connect! _ _]
       (let [[a b] (repeatedly 2 #(greet! (connect!)))]
         ((:receive! a) (protocol/event {:event/type :input/submitted :text "hello"}))
         (doseq [client [a b]]
@@ -147,7 +150,7 @@
 (deftest a-notification-dismissed-by-one-client-is-gone-for-the-others
   (reset! db/db (tr/add-notification db/initial-db {:id "n1" :type :reminder :payload {:text "stretch"}}))
   (with-core
-    (fn [connect! _]
+    (fn [connect! _ _]
       (let [[a b] (repeatedly 2 #(greet! (connect!)))]
         ((:receive! a) (protocol/event {:event/type :notification/dismiss :notification/id "n1"}))
         (is (wait-for b #(and (= :state (:msg/kind %))
@@ -155,7 +158,7 @@
 
 (deftest a-client-that-reads-nothing-holds-up-nobody
   (with-core
-    (fn [connect! {:keys [publish-delta! publish-state!]}]
+    (fn [connect! {:keys [publish-delta! publish-state!]} _]
       (let [stuck (greet! (connect!))
             live  (greet! (connect!))]
         (doseq [n (range 1 10001)]
@@ -171,7 +174,7 @@
 
 (deftest nothing-is-sent-or-accepted-before-hello
   (with-core
-    (fn [connect! {:keys [publish-delta!]}]
+    (fn [connect! {:keys [publish-delta!]} _]
       (let [{:keys [receive! out] :as early} (connect!)
             other                            (greet! (connect!))]
         (publish-delta! "secret")
@@ -189,7 +192,7 @@
 
 (deftest a-state-older-than-the-hello-is-not-sent
   (with-core
-    (fn [connect! {:keys [publish-state!]}]
+    (fn [connect! {:keys [publish-state!]} _]
       (let [client (connect!)]
         (swap! db/db assoc :db/rev 50)
         (publish-state! {:db/rev 49})
@@ -199,7 +202,45 @@
 
 (deftest asking-without-reading-ends-the-connection
   (with-core
-    (fn [connect! _]
+    (fn [connect! _ _]
       (let [{:keys [receive! out]} (connect!)]
         (dotimes [n 100] (receive! (protocol/op n :client/bye {})))
         (is (< (count (async/<!! (async/into [] out))) 40))))))
+
+(defn- joins-and-leaves
+  "What the core is told while f uses a connection."
+  [f]
+  (let [events  (atom [])
+        streams (ig/init-key :pa.runtime/streams {})]
+    (try
+      (f ((:connect! (ig/init-key :pa.runtime/clients
+                                  {:streams    streams
+                                   :dispatcher {:dispatch! #(swap! events conj %)}}))))
+      (is (>= 1 (count (set (map :client/id @events)))))
+      (map (juxt :event/type :quit?) @events)
+      (finally (ig/halt-key! :pa.runtime/streams streams)))))
+
+(deftest the-core-is-told-who-comes-and-how-they-go
+  (testing "goodbye is quitting, and ends the connection once it is answered"
+    (is (= [[:client/joined nil] [:client/left true]]
+           (joins-and-leaves
+            (fn [{:keys [receive! out close!] :as c}]
+              (greet! c)
+              (receive! (protocol/op 9 :client/bye {}))
+              (is (wait-for c #(= 9 (:op/id %))))
+              (is (nil? (first (async/alts!! [out (async/timeout 2000)] :priority true))))
+              (receive! (protocol/event {:event/type :notifications/clear}))
+              (close!))))))
+  (testing "anything else is losing the connection"
+    (is (= [[:client/joined nil] [:client/left false]]
+           (joins-and-leaves (fn [c] (greet! c) (greet! c) ((:close! c)) ((:close! c)))))))
+  (testing "one that never said hello was never there"
+    (is (= [] (joins-and-leaves (fn [c] ((:close! c))))))))
+
+(deftest a-reminder-reaches-every-client
+  (with-core
+    (fn [connect! _ dispatch!]
+      (let [clients (doall (repeatedly 2 #(greet! (connect!))))]
+        (dispatch! {:event/type :reminder/due :task/id "t1" :task/payload {:text "stretch"}})
+        (doseq [c clients]
+          (is (wait-for c #(= ["t1"] (map :id (get-in % [:db/value :notifications/pending]))))))))))

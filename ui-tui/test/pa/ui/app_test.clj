@@ -83,6 +83,15 @@
       ((:fn cmd))
       (is (= [{:event/type :app/quit-requested}] @events)))))
 
+(deftest slash-quit-is-ctrl-c
+  (let [events   (atom [])
+        [base _] ((app/init {:db-ch nil :watch-cmd nil :dispatch! #(swap! events conj %)}))
+        [m cmd]  (app/update-model (assoc base :input "/quit ") (msg/key-press :enter))]
+    (is (true? (:quitting? m)))
+    (is (= "" (:input m)))
+    ((:fn cmd))
+    (is (= [{:event/type :app/quit-requested}] @events) "nothing is sent to the core as text")))
+
 (deftest second-ctrl-c-force-quits-without-waiting-on-extraction
   (testing "ctrl+c while already :quitting? is the escape hatch: quit now,
             no further dispatch"
@@ -157,7 +166,7 @@
   (let [m1 (type-str (fresh) "/")]
     (testing "typing / opens the overlay listing all registered commands"
       (is (sel-open? m1))
-      (is (= ["clear" "help" "load" "markdown" "memory" "new" "save" "sessions"] (match-names m1))))
+      (is (= ["clear" "help" "load" "markdown" "memory" "new" "quit" "save" "sessions"] (match-names m1))))
     (testing "/mar filters to markdown"
       (is (= ["markdown"] (match-names (type-str m1 "mar")))))))
 

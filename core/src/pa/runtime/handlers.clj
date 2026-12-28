@@ -6,7 +6,7 @@
             ;; :extraction/run hands over to these; without them registered, a
             ;; shutdown would wait out its timeout.
             [pa.session.effects]
-            [pa.session.handlers]
+            [pa.session.handlers :as session]
             [pa.state.queries :as queries]
             [pa.state.transitions :as tr]
             [pa.storage.history :as history]
@@ -168,11 +168,12 @@
 
 (registry/reg-handler :assistant/response
                       (fn [{:keys [db event]}]
-                        {:db          (-> db
-                                          (tr/add-conversation-entry {:role :assistant :content (:content event)})
-                                          tr/end-turn)
-                         :event/store event
-                         :trace       {:event/type :assistant/response}}))
+                        (session/close-if-unattended
+                         {:db          (-> db
+                                           (tr/add-conversation-entry {:role :assistant :content (:content event)})
+                                           tr/end-turn)
+                          :event/store event
+                          :trace       {:event/type :assistant/response}})))
 
 ;; ---------------------------------------------------------------------------
 ;; Tool handlers

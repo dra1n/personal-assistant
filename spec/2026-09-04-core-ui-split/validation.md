@@ -21,7 +21,7 @@ runtime state grows without bound over a month-long process.
       encode/decode with keywords, namespaced keys, and `Instant` intact
 - [x] Rejection: an event type outside the client allowlist is refused, not dispatched —
       including `:app/quit-requested`, which is deliberately not client-originable
-- [ ] Two-client fan-out: two fake connections both receive the state snapshot for a
+- [x] Two-client fan-out: two fake connections both receive the state snapshot for a
       `:user/message` dispatched by one of them, and both see a reminder notification raised by
       the scheduler with no client involved
 - [x] Dismiss-everywhere: `:notification/dismiss` from one connection removes it from the

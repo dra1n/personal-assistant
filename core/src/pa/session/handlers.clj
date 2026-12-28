@@ -229,6 +229,14 @@
 (def ^:private mid-turn-text
   "Wait for the reply to finish before switching sessions")
 
+(defn close-if-unattended
+  "Something a client asked for finished after the last one had left: a reply, or a
+  /load. Close the session it left open."
+  [{:keys [db] :as effects}]
+  (let [{:keys [id close?]} (queries/absence db)]
+    (cond-> effects
+      close? (assoc :dispatch {:event/type :session/unattended :absence/id id}))))
+
 (registry/reg-handler :session/load-requested
                       (fn [{:keys [db event]}]
                         (cond
@@ -241,14 +249,56 @@
                       (fn [{:keys [db event]}]
                         (if (queries/turn-in-flight? db)
                           {:db (notify db event mid-turn-text)}
-                          {:db (-> db
-                                   (tr/set-conversation (:conversation event))
-                                   (tr/set-current-session (current-view (:session event))))
-                           :session/switch {:session (:session event)}})))
+                          (close-if-unattended
+                           {:db (-> db
+                                    (tr/set-conversation (:conversation event))
+                                    (tr/set-current-session (current-view (:session event))))
+                            :session/switch {:session (:session event)}}))))
+
+(defn- leave-session
+  "Close the open session, if there is one, and start empty."
+  [db]
+  {:db (-> db tr/clear-conversation (tr/set-current-session nil))
+   :session/switch {:session nil}})
 
 (registry/reg-handler :session/new-requested
                       (fn [{:keys [db event]}]
                         (if (queries/turn-in-flight? db)
                           {:db (notify db event mid-turn-text)}
-                          {:db (-> db tr/clear-conversation (tr/set-current-session nil))
-                           :session/switch {:session nil}})))
+                          (leave-session db))))
+
+;; ---------------------------------------------------------------------------
+;; Clients coming and going
+;;
+;; The session closes when the last client leaves: at once if it quit, and after a
+;; while if its connection was lost, since a laptop that slept or a phone that
+;; changed networks comes back. The core itself keeps running.
+;; ---------------------------------------------------------------------------
+
+(def ^:private grace-ms (* 10 60 1000))
+
+(registry/reg-handler :client/joined
+                      (fn [{:keys [db event]}]
+                        {:db (tr/add-client db (:client/id event))}))
+
+(registry/reg-handler :client/left
+                      (fn [{:keys [db event]}]
+                        (let [id   (:event/id event)
+                              db'  (tr/remove-client db (:client/id event))
+                              over {:event/type :session/unattended :absence/id id}]
+                          (cond
+                            (queries/clients-connected? db') {:db db'}
+                            (:quit? event) {:db (tr/begin-absence db' id) :dispatch over}
+                            :else          {:db             (tr/begin-absence db' id)
+                                            :dispatch-later {:event over :delay-ms grace-ms}}))))
+
+;; Nobody is coming back. Whoever connects after this finds an empty conversation.
+(registry/reg-handler :session/unattended
+                      (fn [{:keys [db event]}]
+                        (if (= (:absence/id event) (:id (queries/absence db)))
+                          (let [db' (tr/end-session-with-turn db)]
+                            (if (queries/turn-in-flight? db)
+                              {:db db'}
+                              (leave-session db')))
+                          ;; Someone came back.
+                          {})))

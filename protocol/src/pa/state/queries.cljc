@@ -30,6 +30,14 @@
   [db]
   (boolean (seq (:sessions/closing db))))
 
+(defn clients-connected? [db]
+  (boolean (seq (:clients/connected db))))
+
+(defn absence
+  "{:id … :close? …} since the last client left, or nil."
+  [db]
+  (:clients/absence db))
+
 (defn exits-waiting [db]
   (:app/exits-waiting db))
 

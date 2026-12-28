@@ -30,6 +30,11 @@
    ;; produced, and the exits waiting for them.
    :sessions/closing  #{}
    :app/exits-waiting []
+   ;; Ids of the connected clients, and, since the last of them left,
+   ;; {:id … :close? …}. :close? once the session is not to outlast a reply still
+   ;; being written. Both stay empty in a process whose UI is not a client.
+   :clients/connected #{}
+   :clients/absence   nil
    :tasks             {}
    :tasks/scheduled   []
    :memories          []

@@ -110,6 +110,24 @@
 (defn clear-exits-waiting [db]
   (assoc db :app/exits-waiting []))
 
+(defn add-client [db id]
+  (-> db
+      (update :clients/connected (fnil conj #{}) id)
+      (assoc :clients/absence nil)))
+
+(defn remove-client [db id]
+  (update db :clients/connected disj id))
+
+(defn begin-absence
+  "Record that nobody is connected any more. id tells this absence from a later one."
+  [db id]
+  (assoc db :clients/absence {:id id :close? false}))
+
+(defn end-session-with-turn
+  "Nobody is coming back to this session: it closes as soon as no reply is due."
+  [db]
+  (assoc-in db [:clients/absence :close?] true))
+
 (defn set-saved-sessions
   "Record the saved sessions, newest first, for /load's picker."
   [db sessions]

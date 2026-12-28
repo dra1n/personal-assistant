@@ -79,11 +79,12 @@
     (let [[v port] (async/alts! ports :priority true)]
       (when (some? v)
         (condp = port
-          replies (let [{:keys [reply greeted?]} v]
+          replies (let [{:keys [reply greeted? last?]} v]
                     (when (async/>! out reply)
-                      (if greeted?
-                        (recur [replies state delta log] (get-in reply [:op/value :db/rev]))
-                        (recur ports rev))))
+                      (cond
+                        last?    (async/close! out)
+                        greeted? (recur [replies state delta log] (get-in reply [:op/value :db/rev]))
+                        :else    (recur ports rev))))
           ;; One from before the hello may still be in the buffer.
           state   (if (> (:db/rev v) rev)
                     (when (async/>! out (protocol/state (projection/project-for-client v)))
@@ -94,14 +95,25 @@
 
 (defn- connect!
   "Returns {:receive! <fn of a message> :out <channel of messages> :close! <fn>}.
-  out closes when the core has nothing more to say. Until a hello is accepted
-  nothing else is."
-  [{:keys [streams] :as deps}]
+  out closes when the core has nothing more to say, which is after it has answered a
+  :client/bye. Until a hello is accepted nothing else is.
+
+  The core is told who joins and leaves: a client that says goodbye has quit, and one
+  that is closed without it has lost its connection."
+  [{:keys [streams dispatcher] :as deps}]
   (let [subscription ((:subscribe! streams))
         replies      (async/chan 32)
         out          (async/chan)
-        greeted?     (atom false)
+        id           (random-uuid)
+        status       (atom :new)
+        join!        (fn []
+                       (when (compare-and-set! status :new :joined)
+                         ((:dispatch! dispatcher) {:event/type :client/joined :client/id id})))
+        leave!       (fn [quit?]
+                       (when (= :joined (first (reset-vals! status :left)))
+                         ((:dispatch! dispatcher) {:event/type :client/left :client/id id :quit? quit?})))
         close!       (fn []
+                       (leave! false)
                        ((:close! subscription))
                        (async/close! replies)
                        (async/close! out))]
@@ -110,12 +122,16 @@
      :close!   close!
      :receive! (fn [message]
                  (let [hello? (= :client/hello (:op/type message))
-                       reply  (if (or hello? @greeted?)
+                       reply  (if (or hello? (= :joined @status))
                                 (handle! deps message)
                                 (refuse message "Say hello first."))
-                       ok?    (and hello? (= :ok (:op/status reply)))]
-                   (when ok? (reset! greeted? true))
-                   (when (and reply (not (async/offer! replies {:reply reply :greeted? ok?})))
+                       ok?    (= :ok (:op/status reply))
+                       bye?   (and ok? (= :client/bye (:op/type message)))]
+                   (when (and ok? hello?) (join!))
+                   (when bye? (leave! true))
+                   (when (and reply (not (async/offer! replies {:reply    reply
+                                                                :greeted? (and ok? hello?)
+                                                                :last?    bye?})))
                      ;; Asking without reading the answers.
                      (close!))))}))
 

@@ -12,6 +12,7 @@
             [pa.llm.provider :as provider]
             [pa.runtime.dispatcher]
             [pa.runtime.handlers]
+            [pa.runtime.registry :as runtime-registry]
             [pa.scheduler.core]
             [pa.scheduler.tasks :as tasks]
             [pa.session.effects :as effects]
@@ -458,3 +459,125 @@
   (is (eventually #(some-> (current) session/provisional? not)))
   (is (str/includes? (session/dir-name (current)) "how-do-write-locks-work"))
   (is (= ["how do write locks work" "ok"] (logged (:session/dir (current))))))
+
+;; --- clients coming and going -------------------------------------------------
+
+(defn- join! [id] (*dispatch!* {:event/type :client/joined :client/id id}))
+(defn- leave! [id quit?] (*dispatch!* {:event/type :client/left :client/id id :quit? quit?}))
+
+(defn- settle!
+  "Wait until everything dispatched so far, and what it led to, has been handled."
+  []
+  (dotimes [_ 5]
+    (let [id (random-uuid)]
+      (*dispatch!* {:event/type :test/marker :event/id id})
+      (is (eventually #(some (fn [e] (= id (:event/id e))) (:events/recent (db/current-db))))))))
+
+(defn- grace-over!
+  "What happens ten minutes after a connection was lost."
+  [absence-id]
+  (*dispatch!* {:event/type :session/unattended :absence/id absence-id})
+  (settle!))
+
+(defn- absence-id [] (:id (queries/absence (db/current-db))))
+(defn- saved-dirs [] (session/saved-dirs *root*))
+(defn- closed? [] (eventually #(and (nil? (current)) (= 1 (count (saved-dirs))) (empty? (said)))))
+
+(deftest the-last-client-quitting-closes-the-session
+  (join! :a)
+  (join! :b)
+  (say! "hello")
+  (leave! :a true)
+  (settle!)
+  (is (some? (current)) "while another is connected nothing closes")
+  (is (= ["hello" "ok"] (said)))
+  (is (not (:app/quit-ready? (db/current-db))))
+  (leave! :b true)
+  (is (closed?))
+  (is (= 1 (count @(:extractions *llm*))))
+  (testing "and the core goes on, with a new session for whoever comes next"
+    (join! :c)
+    (say! "again")
+    (is (= ["again" "ok"] (said) (logged (:session/dir (current)))))))
+
+(deftest a-lost-connection-is-given-time
+  (join! :a)
+  (say! "hello")
+  (leave! :a false)
+  (settle!)
+  (is (= ["hello" "ok"] (said)))
+  (let [first-absence (absence-id)]
+    (testing "coming back keeps the session"
+      (join! :a2)
+      (grace-over! first-absence)
+      (is (some? (current)))
+      (is (= ["hello" "ok"] (said))))
+    (testing "and the time starts over with the next loss"
+      (leave! :a2 false)
+      (settle!)
+      (grace-over! first-absence)
+      (is (some? (current)))
+      (grace-over! (absence-id))
+      (is (closed?))))
+  (is (= [(* 10 60 1000) :session/unattended]
+         ((juxt :delay-ms (comp :event/type :event))
+          (:dispatch-later ((:fn (runtime-registry/get-handler :client/left))
+                            {:db    {:clients/connected #{:a}}
+                             :event {:event/id 1 :client/id :a :quit? false}}))))))
+
+(deftest a-reply-in-progress-is-finished-first
+  (let [gate (promise)]
+    (reset! (:chat-gate *llm*) gate)
+    (join! :a)
+    ;; As a client does it: the text, then goodbye, without waiting.
+    (*dispatch!* {:event/type :input/submitted :text "hello"})
+    (leave! :a true)
+    (settle!)
+    (is (some? (current)))
+    (is (= ["hello"] (said)))
+    (deliver gate true)
+    (is (closed?))
+    (is (= ["hello" "ok"] (logged (first (saved-dirs)))))))
+
+(deftest a-client-back-before-the-reply-keeps-the-session
+  (let [gate (promise)]
+    (reset! (:chat-gate *llm*) gate)
+    (join! :a)
+    (*dispatch!* {:event/type :input/submitted :text "hello"})
+    (leave! :a true)
+    (settle!)
+    (join! :b)
+    (deliver gate true)
+    (is (eventually #(= ["hello" "ok"] (said))))
+    (settle!)
+    (is (some? (current)))))
+
+(deftest a-session-loaded-after-everyone-left-does-not-stay-open
+  (saved-session! "2026-09-04T10-00-earlier" earlier)
+  (join! :a)
+  (leave! :a true)
+  (settle!)
+  (command! "load" "earlier")
+  (settle!)
+  (is (eventually #(and (nil? (current)) (empty? (said))))))
+
+(deftest a-core-nobody-connects-to-keeps-its-conversation-empty
+  (testing "what the scheduler raises touches neither the conversation nor a log"
+    (*dispatch!* {:event/type :reminder/due :task/id "t1" :task/payload {:text "stretch"}})
+    (settle!)
+    (is (= [{:text "stretch"}] (map :payload (queries/notifications (db/current-db)))))
+    (is (empty? (said)))
+    (is (nil? (current)))
+    (doseq [type [:reminder/due :reminder/create :task/schedule :task/cancel :tasks/loaded
+                  :task/advanced :task/completed :scheduler/periodic-reflection
+                  :scheduler/consolidate-wisdom]
+            :let [fx ((:fn (runtime-registry/get-handler type))
+                      {:db db/initial-db :now (java.time.Instant/now)
+                       :event {:event/type type :fire-at Long/MAX_VALUE
+                               :spec {:type :reminder/due :fire-at 1 :payload {}}}})]]
+      (is (not (contains? fx :event/store)) (str type))
+      (is (empty? (get-in fx [:db :conversation])) (str type))))
+  (testing "and the reminder is still there for the first client"
+    (join! :a)
+    (settle!)
+    (is (= 1 (count (queries/notifications (db/current-db)))))))

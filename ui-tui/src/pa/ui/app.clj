@@ -122,6 +122,11 @@
        (.flush))
      nil)))
 
+;; What this client does itself rather than ask the core for. Quitting is about one
+;; client, so the core has no such command.
+(def ^:private own-commands
+  [{:command "quit" :description "Quit (also Ctrl+C)" :hint "" :arg-spec {:kind :none}}])
+
 (defn init
   "Return a charm init fn. Returns the initial model plus the startup commands."
   [{:keys [db db-ch watch-cmd dispatch! log-ch watch-log-cmd delta-ch watch-delta-cmd llm-model
@@ -140,7 +145,7 @@
           :input        ""
           :cursor       0
           :selector     selector/initial
-          :commands     commands
+          :commands     (sort-by :command (into own-commands commands))
           :resources    resources
           :nav/index    nil
           :nav/draft    ""
@@ -286,23 +291,27 @@
        nil]
       [model nil])))
 
+(defn- request-quit
+  "Don't tear the UI down yet: request a quit with the log panel forced open, so the
+  shutdown extraction the request triggers logs visibly here instead of only in the
+  file log. The charm program only actually quits once that extraction flips
+  :app/quit-ready? in db (see the :runtime/db-updated branch of update-model)."
+  [model]
+  [(-> model
+       (assoc :quitting? true :logs-open? true :focus :logs)
+       refresh-conversation
+       refresh-logs)
+   (dispatch-cmd (:dispatch! model) {:event/type :app/quit-requested})])
+
 (defn update-model [model message]
   (cond
-    ;; First ctrl+c: don't tear the UI down yet — request a quit with the log
-    ;; panel forced open, so the shutdown extraction the request triggers logs
-    ;; visibly here instead of only in the file log. The charm program only
-    ;; actually quits once that extraction flips :app/quit-ready? in db (see
-    ;; the :runtime/db-updated branch below). A second ctrl+c while that's in
-    ;; flight forces an immediate quit as an escape hatch.
+    ;; A second ctrl+c while a requested quit is in flight forces an immediate one,
+    ;; as an escape hatch.
     (and (msg/key-press? message) (msg/key-match? message "ctrl+c") (:quitting? model))
     [model charm/quit-cmd]
 
     (and (msg/key-press? message) (msg/key-match? message "ctrl+c"))
-    [(-> model
-         (assoc :quitting? true :logs-open? true :focus :logs)
-         refresh-conversation
-         refresh-logs)
-     (dispatch-cmd (:dispatch! model) {:event/type :app/quit-requested})]
+    (request-quit model)
 
     ;; --- command selector keys (only while open; before history/focus/submit) -
     (and (selector-open? model) (not (:pasting? model)) (msg/key-match? message :up))
@@ -423,9 +432,15 @@
       [(splice-input model "\n") nil]
       (let [text    (str/trim (:input model))
             cleared (focus-input (assoc (clear-input model) :nav/index nil :nav/draft ""))]
-        (if (str/blank? text)
+        (cond
+          (str/blank? text)
           [(focus-input model) nil]
+
+          (= "/quit" text)
+          (request-quit cleared)
+
           ;; A message or a command: the core decides which.
+          :else
           [(refresh-conversation cleared)
            (dispatch-cmd (:dispatch! model) {:event/type :input/submitted :text text})])))
 
