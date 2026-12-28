@@ -1,0 +1,10 @@
+;; What the core and its clients share. It depends on neither, and is written as
+;; .cljc because a client may be ClojureScript.
+{:paths ["src"]
+
+ :deps {org.clojure/clojure {:mvn/version "1.12.0"}}
+
+ :aliases
+ {:test {:extra-paths ["test"]
+         :extra-deps  {pa/test-runner {:local/root "../test-runner"}}
+         :main-opts   ["-m" "runner"]}}}

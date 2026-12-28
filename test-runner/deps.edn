@@ -1,0 +1,2 @@
+;; Development only: the test runner every module's :test alias uses.
+{:paths ["src"]}

@@ -45,20 +45,22 @@ to sweep before the split than to debug through a socket afterwards.
 Moves the split forward from Group 7, so that everything after it is written on the right side
 of the boundary. Behavior does not change.
 
-- [ ] Restructure into `protocol/`, `core/`, `ui-tui/` and `app-tui/` with `tools.deps`
+- [x] Restructure into `protocol/`, `core/`, `ui-tui/` and `app-tui/` with `tools.deps`
       `:local/root`, which keeps Calva, clj-kondo and LSP working unchanged. `protocol` depends
       on no other module; `core` on `protocol`; `ui-tui` on `protocol` and, until Group 7, on
       `core`; `app-tui` on all three
-- [ ] Remove `de.timokramer/charm.clj` from `core/deps.edn`; `pa.system` stops requiring
+- [x] Remove `de.timokramer/charm.clj` from `core/deps.edn`; `pa.system` stops requiring
       `pa.ui.core`. Core compiles and its full suite passes without it from here on
-- [ ] Move `pa.state.queries` and the pure part of `pa.commands.parse` to `protocol/` as
+- [x] Move `pa.state.queries` and the pure part of `pa.commands.parse` to `protocol/` as
       `.cljc`. Parsing takes the known command names as an argument instead of reading the
       registry
-- [ ] Split `resources/system.edn` into a core fragment plus a per-app overlay that adds the UI
+- [x] Split `resources/system.edn` into a core fragment plus a per-app overlay that adds the UI
       components, via aero `#include` or a merge in `pa.config/system-config`
-- [ ] `dev/` moves to `app-tui` and keeps handing the REPL the combined graph
-- [ ] `runner.clj` auto-discovers tests in every module, and one command runs them all
-- [ ] Update `bin/ada`, `CLAUDE.md` and the README for the new layout
+- [x] `dev/` moves to `app-tui` and keeps handing the REPL the combined graph
+- [x] `runner.clj` auto-discovers tests in every module, and `bin/test` runs them all, each
+      module on its own classpath
+- [x] Update `CLAUDE.md` and the README for the new layout. `bin/ada` did not change: the root
+      `deps.edn` still runs the app
 
 ### Group 2 — Runtime state shape & fan-out
 

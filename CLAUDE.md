@@ -4,6 +4,18 @@ A Clojure terminal assistant on an event-driven, re-frame-style runtime.
 `PROJECT.md` explains the design and why; `spec/roadmap.md` and `spec/<phase>/`
 say what is being built. Read the relevant phase spec before changing its code.
 
+## Modules
+
+    protocol/   what core and its clients share; depends on neither, all .cljc
+    core/       the assistant, with no UI library on its classpath
+    ui-tui/     the terminal client
+    app-tui/    core and terminal client in one process, and dev/
+
+Core never requires a UI namespace. `ui-tui` still depends on `core`, only until
+Phase 11 makes it a protocol client: do not add to what it requires from there.
+Core's components are in `core/resources/system.edn`; an app adds its own in a
+fragment (`app-tui/resources/app-tui.edn`).
+
 ## Architecture rules
 
     event → coeffects → handler (decides) → effects (do I/O) → events
@@ -26,10 +38,13 @@ say what is being built. Read the relevant phase spec before changing its code.
 
 ## Tests
 
-    PA_HOME=$(mktemp -d) clojure -M:test
+    bin/test            # every module
+    bin/test core       # one
 
-- Always set `PA_HOME`. `pa.system-test` starts the real system, and without it
-  that means the real `~/.config/personal-assistant`: its log, database and
-  scheduled tasks.
-- `test/runner.clj` finds `*_test.clj` files itself; do not register namespaces.
+- `bin/test` runs each module on its own classpath and sets a temporary
+  `PA_HOME`. When running tests any other way, set it yourself: `pa.system-test`
+  starts the real system, and without it that means the real
+  `~/.config/personal-assistant`: its log, database and scheduled tasks.
+- The runner (`test-runner/`) finds `*_test.clj` and `*_test.cljc` files itself;
+  do not register namespaces.
 - Test a decision by calling its handler, and an effect by what it dispatches.

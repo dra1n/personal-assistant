@@ -1,0 +1,13 @@
+;; The core and the terminal client in one process.
+{:paths ["src" "resources"]
+
+ :deps {pa/protocol         {:local/root "../protocol"}
+        pa/core             {:local/root "../core"}
+        pa/ui-tui           {:local/root "../ui-tui"}
+        org.clojure/clojure {:mvn/version "1.12.0"}
+        integrant/integrant {:mvn/version "1.0.1"}}
+
+ :aliases
+ {:test {:extra-paths ["test"]
+         :extra-deps  {pa/test-runner {:local/root "../test-runner"}}
+         :main-opts   ["-m" "runner"]}}}

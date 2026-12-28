@@ -69,7 +69,8 @@ Once in the REPL:
 ## Tests
 
 ```sh
-clojure -M:test
+bin/test         # every module
+bin/test core    # one
 ```
 
 ---
@@ -77,11 +78,12 @@ clojure -M:test
 ## Project Layout
 
 ```
-src/pa/        — application source
-dev/           — REPL helpers (user.clj)
-test/          — smoke tests
+protocol/      — what the core and its clients share (.cljc)
+core/          — the assistant itself, without a UI
+ui-tui/        — the terminal client
+app-tui/       — core and terminal client in one process; REPL helpers in dev/
+test-runner/   — finds and runs a module's tests
 spec/          — feature specs, plans, validation checklists
-resources/     — static resources
-deps.edn       — dependencies and aliases
+deps.edn       — runs the app and the REPL from here; each module has its own
 .nrepl.edn     — nREPL port (7888)
 ```
