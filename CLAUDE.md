@@ -55,10 +55,10 @@ another, give it its own `PA_HOME`.
 
 ## Tests
 
-    bin/test            # every module
-    bin/test core       # one
+    bin/run-tests       # every module
+    bin/run-tests core  # one
 
-- `bin/test` runs each module on its own classpath and sets a temporary
+- `bin/run-tests` runs each module on its own classpath and sets a temporary
   `PA_HOME`. When running tests any other way, set it yourself: `pa.system-test`
   starts the real system, and without it that means the real
   `~/.config/personal-assistant`: its log, database and scheduled tasks.

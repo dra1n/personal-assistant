@@ -48,7 +48,7 @@ jobs:
           for module in protocol core ui-tui app-tui; do (cd "$module" && clojure -P -M:test); done
       - name: Run the tests
         shell: bash
-        run: bin/test 2>&1 | tee "$RUNNER_TEMP/test.log"
+        run: bin/run-tests 2>&1 | tee "$RUNNER_TEMP/test.log"
       # The log is long. This puts what failed on the run's summary page.
       - name: Show what failed
         if: failure()

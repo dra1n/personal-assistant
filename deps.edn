@@ -1,5 +1,5 @@
 ;; The workspace: runs the app and the REPL from the repository root. Each module
-;; declares its own dependencies in its own deps.edn. Run the tests with bin/test.
+;; declares its own dependencies in its own deps.edn. Run the tests with bin/run-tests.
 {:paths []
 
  :deps {pa/app-tui {:local/root "app-tui"}}

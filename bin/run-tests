@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run each module's tests on that module's own classpath, so a dependency one of
 # them should not have fails here. The modules run at the same time, and their
-# output is printed in order. Usage: bin/test [module ...]
+# output is printed in order. Not called `test`: with this directory on PATH, that would
+# stand in for the system command, which JLine runs. Usage: bin/run-tests [module ...]
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 

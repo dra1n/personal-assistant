@@ -57,7 +57,7 @@ of the boundary. Behavior does not change.
 - [x] Split `resources/system.edn` into a core fragment plus a per-app overlay that adds the UI
       components, via aero `#include` or a merge in `pa.config/system-config`
 - [x] `dev/` moves to `app-tui` and keeps handing the REPL the combined graph
-- [x] `runner.clj` auto-discovers tests in every module, and `bin/test` runs them all, each
+- [x] `runner.clj` auto-discovers tests in every module, and `bin/run-tests` runs them all, each
       module on its own classpath
 - [x] Update `CLAUDE.md` and the README for the new layout. `bin/ada` did not change: the root
       `deps.edn` still runs the app
