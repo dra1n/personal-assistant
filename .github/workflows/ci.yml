@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Tests (${{ matrix.os }}, Java ${{ matrix.java }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest Java the README promises.
+          - { os: ubuntu-latest, java: 21 }
+          # Only here is the launchd agent's description tested.
+          - { os: macos-latest, java: 25 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
+        with:
+          cli: 1.12.0.1530
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gitlibs
+          key: deps-${{ runner.os }}-${{ hashFiles('deps.edn', '*/deps.edn') }}
+          restore-keys: deps-${{ runner.os }}-
+      # Before the modules' tests, which run at once, all download the same files.
+      - name: Download dependencies
+        run: |
+          clojure -P
+          for module in protocol core ui-tui app-tui; do (cd "$module" && clojure -P -M:test); done
+      - name: Run the tests
+        shell: bash
+        run: bin/run-tests 2>&1 | tee "$RUNNER_TEMP/test.log"
+      # The log is long. This puts what failed on the run's summary page.
+      - name: Show what failed
+        if: failure()
+        shell: bash
+        run: |
+          grep -E -A 8 '^(FAIL|ERROR) in|^Syntax error' "$RUNNER_TEMP/test.log" | cut -c 1-300 | head -n 60 |
+            awk '{ printf "%s%%0A", $0 }' | sed 's/^/::error title=Failed tests::/'
+
+  package:
+    name: Packaged core
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: DeLaGuardo/setup-clojure@904f30e4c15ed93873427f018aac3de830a2f04a # 13.8.0
+        with:
+          cli: 1.12.0.1530
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gitlibs
+          key: deps-${{ runner.os }}-${{ hashFiles('deps.edn', '*/deps.edn') }}
+          restore-keys: deps-${{ runner.os }}-
+      - run: clojure -T:build uber
+      - name: Start a core from the jar, and stop it
+        env:
+          PA_HOME: ${{ runner.temp }}/home
+        run: |
+          mkdir -p "$PA_HOME"
+          cp target/ada.jar "$RUNNER_TEMP/ada.jar"
+          cd "$RUNNER_TEMP"
+          java --enable-native-access=ALL-UNNAMED -cp ada.jar clojure.main -m pa.daemon &
+          for _ in $(seq 60); do grep -q ':port' "$PA_HOME/daemon.edn" 2>/dev/null && break; sleep 1; done
+          "$GITHUB_WORKSPACE/bin/ada" status
+          "$GITHUB_WORKSPACE/bin/ada" stop

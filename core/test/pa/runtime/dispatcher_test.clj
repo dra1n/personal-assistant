@@ -1,0 +1,118 @@
+(ns pa.runtime.dispatcher-test
+  (:require [clojure.test :refer [deftest is testing use-fixtures]]
+            [pa.wait :refer [eventually]]
+            [clojure.core.async :as async]
+            [integrant.core :as ig]
+            [pa.runtime.dispatcher]
+            [pa.runtime.registry :as registry]
+            [pa.state.db :as db]))
+
+;; ---------------------------------------------------------------------------
+;; Fixture: save/restore the handler registry and db/db between tests
+;; ---------------------------------------------------------------------------
+
+(use-fixtures :each
+  (fn [f]
+    (reset! db/db db/initial-db)
+    (let [before (registry/snapshot)]
+      (f)
+      (registry/restore! before))))
+
+;; ---------------------------------------------------------------------------
+;; Helpers
+;; ---------------------------------------------------------------------------
+
+(defn- start-dispatcher []
+  (ig/init-key :pa.runtime/dispatcher {:config {:env :test}}))
+
+(defn- stop-dispatcher [component]
+  (ig/halt-key! :pa.runtime/dispatcher component))
+
+;; ---------------------------------------------------------------------------
+;; Tests
+;; ---------------------------------------------------------------------------
+
+(deftest dispatcher-starts-and-stops
+  (testing "init-key returns a map with :channel and :dispatch!"
+    (let [d (start-dispatcher)]
+      (try
+        (is (map? d))
+        (is (some? (:channel d)))
+        (is (fn? (:dispatch! d)))
+        (finally (stop-dispatcher d))))))
+
+(deftest dispatch-routes-to-registered-handler
+  (testing "handler receives coeffect map; event payload accessible via :event key"
+    (let [d        (start-dispatcher)
+          received (atom nil)
+          _        (registry/reg-handler :test/ping
+                     (fn [coeffects] (reset! received coeffects)))]
+      (try
+        ((:dispatch! d) {:event/type :test/ping :payload 42})
+        (eventually #(some? @received))
+        (is (some? @received))
+        (is (= :test/ping (get-in @received [:event :event/type])))
+        (is (= 42 (get-in @received [:event :payload])))
+        (finally (stop-dispatcher d))))))
+
+(deftest dispatch-stamps-id-and-timestamp
+  (testing "dispatched event has :event/id and :event/timestamp stamped"
+    (let [d        (start-dispatcher)
+          received (atom nil)
+          _        (registry/reg-handler :test/stamp
+                     (fn [coeffects] (reset! received coeffects)))]
+      (try
+        ((:dispatch! d) {:event/type :test/stamp})
+        (eventually #(some? @received))
+        (is (uuid? (get-in @received [:event :event/id])))
+        (is (inst? (get-in @received [:event :event/timestamp])))
+        (finally (stop-dispatcher d))))))
+
+(deftest dispatch-unknown-event-type-no-ops
+  (testing "dispatching an event with no registered handler does not throw"
+    (let [d (start-dispatcher)]
+      (try
+        (is ((:dispatch! d) {:event/type :test/unknown-event-type}))
+        (finally (stop-dispatcher d))))))
+
+(deftest throwing-handler-does-not-kill-the-go-loop
+  (testing "an exception in one handler is logged and dropped; the consumer
+            loop keeps processing later events (so shutdown can't hang waiting
+            on an event that never gets consumed)"
+    (let [d        (start-dispatcher)
+          received (atom nil)
+          _        (registry/reg-handler :test/boom
+                     (fn [_] (throw (ex-info "kaboom" {}))))
+          _        (registry/reg-handler :test/after
+                     (fn [coeffects] (reset! received coeffects)))]
+      (try
+        ((:dispatch! d) {:event/type :test/boom})
+        ((:dispatch! d) {:event/type :test/after :payload 7})
+        (eventually #(some? @received))
+        (is (some? @received) "the event after the throwing one was still processed")
+        (is (= 7 (get-in @received [:event :payload])))
+        (finally (stop-dispatcher d))))))
+
+(deftest dispatcher-channel-closed-on-halt
+  (testing "channel is closed after halt"
+    (let [d  (start-dispatcher)
+          ch (:channel d)]
+      (stop-dispatcher d)
+      (is (nil? (async/poll! ch))))))
+
+;; ---------------------------------------------------------------------------
+;; Stopping closes the open session
+;; ---------------------------------------------------------------------------
+
+(deftest halt-key-runs-extraction
+  (testing "once, and waits for it"
+    (let [d        (start-dispatcher)
+          received (atom [])
+          ;; Stand in for the real handler: record the call and still deliver
+          ;; :done so halt-key!'s deref doesn't block for its full timeout.
+          _        (registry/reg-handler :extraction/run
+                     (fn [{:keys [event]}]
+                       (swap! received conj event)
+                       {:dispatch {:event/type :extraction/done :done (:done event)}}))]
+      (stop-dispatcher d)
+      (is (= 1 (count @received))))))

@@ -1,0 +1,10 @@
+;; What the daemon adds to system.edn. Not to be confused with the file of this name
+;; in PA_HOME, which pa.instance writes.
+{:pa/server {:logging  #ig/ref :pa.logging/timbre
+             :instance #ig/ref :pa/instance
+             :clients  #ig/ref :pa.runtime/clients
+             ;; Not read: recovery takes every open session it finds for a crashed
+             ;; one, so nobody may start one before it has looked.
+             :recovery #ig/ref :pa.session/recovery
+             :port     #setting [:server :port]
+             :secret   #setting [:server :secret]}}

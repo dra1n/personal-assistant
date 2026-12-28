@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Run each module's tests on that module's own classpath, so a dependency one of
+# them should not have fails here. The modules run at the same time, and their
+# output is printed in order. Not called `test`: with this directory on PATH, that would
+# stand in for the system command, which JLine runs. Usage: bin/run-tests [module ...]
+set -uo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+[ $# -gt 0 ] || set -- protocol core ui-tui app-tui
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+pids=()
+for module in "$@"; do
+  # Never the real PA_HOME: pa.system-test starts the whole system.
+  mkdir -p "$tmp/$module/home"
+  (cd "$module" && PA_HOME="$tmp/$module/home" clojure -M:test) >"$tmp/$module/log" 2>&1 &
+  pids+=($!)
+done
+
+failed=()
+i=0
+for module in "$@"; do
+  wait "${pids[$i]}" || failed+=("$module")
+  i=$((i + 1))
+  echo "=== $module"
+  cat "$tmp/$module/log"
+done
+
+if [ ${#failed[@]} -gt 0 ]; then
+  echo "FAILED: ${failed[*]}"
+  exit 1
+fi
+echo "All modules passed: $*"
