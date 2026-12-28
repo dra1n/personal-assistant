@@ -169,8 +169,12 @@
           (publish-state! {:db/rev rev})
           (is (wait-for live #(= rev (:db/rev %)))))
         (testing "and what it finds when it reads again is the latest state"
-          ;; At most one message was already on its way.
-          (is (= 1009 (:db/rev (wait-for stuck #(= :state (:msg/kind %)))))))))))
+          ;; One message was already on its way, which may be the state from joining.
+          ;; The state after it is the latest, or the one that was just being replaced.
+          (let [revs (atom [])]
+            (is (wait-for stuck #(when (= :state (:msg/kind %))
+                                   (= 1009 (last (swap! revs conj (:db/rev %)))))))
+            (is (<= (count @revs) 3) (pr-str @revs))))))))
 
 (deftest nothing-is-sent-or-accepted-before-hello
   (with-core
