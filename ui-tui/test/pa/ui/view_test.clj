@@ -152,6 +152,14 @@
       (is (str/includes? out "^X dismiss"))
       (is (= 30 (count (str/split-lines out)))
           "the banner takes its rows from the conversation, not the frame")))
+  (testing "a reminder says when it was due, which may be days ago"
+    (let [due (.toEpochMilli (.toInstant (.atZone (java.time.LocalDateTime/of 2026 12 28 9 5)
+                                                  (java.time.ZoneId/systemDefault))))]
+      (is (str/includes? (view/view {:width 60 :height 30 :logs []
+                                     :db {:conversation []
+                                          :notifications/pending [{:id "t1" :type :reminder :due-at due
+                                                                   :payload {:text "stretch"}}]}})
+                         "Reminder, 28 Dec 09:05: stretch"))))
   (testing "no banner when nothing is pending"
     (let [out (view/view {:width 60 :height 30 :db {:conversation []} :logs []})]
       (is (not (str/includes? out "dismiss")))))

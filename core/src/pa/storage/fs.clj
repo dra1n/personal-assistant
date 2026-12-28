@@ -1,6 +1,27 @@
 (ns pa.storage.fs
   (:require [clojure.java.io :as io]
-            [integrant.core :as ig]))
+            [integrant.core :as ig])
+  (:import [java.io File FileOutputStream]
+           [java.nio.file CopyOption Files LinkOption StandardCopyOption]))
+
+(defn replace-file!
+  "Write content to file in one step, so that neither a reader nor a killed process
+  can leave or find half of it, or none. A symbolic link is followed rather than replaced, and a
+  file that exists keeps its permissions."
+  [file content]
+  (let [file    (io/file file)
+        exists? (.exists file)
+        target  (if exists? (.toRealPath (.toPath file) (make-array LinkOption 0)) (.toPath file))
+        tmp     (File. (str target ".tmp"))]
+    (with-open [out (FileOutputStream. tmp)]
+      (when exists?
+        (Files/setPosixFilePermissions (.toPath tmp)
+                                       (Files/getPosixFilePermissions target (make-array LinkOption 0))))
+      ;; Not synced to the disk, which can take a second when it is busy, and callers
+      ;; are on the dispatcher's loop. Only a power cut could make that matter.
+      (.write out (.getBytes (str content) "UTF-8")))
+    (Files/move (.toPath tmp) target
+                (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE]))))
 
 (def ^:private identity-template-files
   ["identity.md" "user.md" "agents.md"])
@@ -17,6 +38,7 @@
                 "cognition/reflections"
                 "tasks/scheduled"
                 "tasks/completed"
+                "notifications"
                 ;; Sessions live in their own directories under events/, created
                 ;; lazily on the first user message — see pa.storage.session.
                 ;; Bootstrap creates only the parent.

@@ -2380,6 +2380,26 @@ write to, and a rule for when that session ends.
 
 ---
 
+## Phase 11b — Durable Reminders
+
+Goal: No crash, restart or half-written file may lose a reminder, or keep the core from
+starting. The core now runs unattended for weeks and launchd restarts it, so a fired reminder
+nobody has seen yet must outlive the process that fired it.
+
+Spec: [2026-12-28-durable-reminders](2026-12-28-durable-reminders/requirements.md).
+
+- [x] Replace files in one step, through one shared function, wherever a file is rewritten: task
+  files, session metadata and `memory.md`. They were emptied and then written (session
+  metadata excepted), so a crash in between lost the content
+- [x] Skip a task file that cannot be read, with a warning. One empty file used to keep the core
+  from starting
+- [x] Keep fired reminders in `<PA_HOME>/notifications/` until they are dismissed, and load them at
+  startup
+- [x] Mark a reminder's task completed only after its notification is on disk
+- [x] Show when a reminder was due, since it may now be an old one
+
+---
+
 ## Phase 12 — Personality & Long-Term Evolution
 
 Goal: Evolve the assistant into a durable long-term system.

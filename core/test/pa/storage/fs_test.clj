@@ -87,3 +87,25 @@
       (fs/bootstrap! *tmp-root*)
       (is (= "custom content" (slurp identity)))
       (is (= "custom allowlist" (slurp tools)) "an edited tools.md is preserved"))))
+
+(deftest a-file-is-replaced-in-one-step
+  (let [dir  (.toFile (java.nio.file.Files/createTempDirectory
+                       "pa-replace-" (make-array java.nio.file.attribute.FileAttribute 0)))
+        file (io/file dir "a.md")
+        link (io/file dir "link.md")
+        permissions #(java.nio.file.attribute.PosixFilePermissions/toString
+                      (java.nio.file.Files/getPosixFilePermissions
+                       (.toPath %) (make-array java.nio.file.LinkOption 0)))]
+    (try
+      (fs/replace-file! file "one é")
+      (is (= "one é" (slurp file)))
+      (java.nio.file.Files/setPosixFilePermissions
+       (.toPath file) (java.nio.file.attribute.PosixFilePermissions/fromString "rw-------"))
+      (java.nio.file.Files/createSymbolicLink
+       (.toPath link) (.toPath file) (make-array java.nio.file.attribute.FileAttribute 0))
+      (fs/replace-file! link "two")
+      (is (= "two" (slurp file)) "a link is followed")
+      (is (java.nio.file.Files/isSymbolicLink (.toPath link)) "and stays one")
+      (is (= "rw-------" (permissions file)) "what was private stays private")
+      (is (= #{"a.md" "link.md"} (set (.list dir))) "nothing is left behind")
+      (finally (run! io/delete-file (reverse (file-seq dir)))))))

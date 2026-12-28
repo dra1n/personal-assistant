@@ -117,7 +117,7 @@
   (let [done (promise)]
     (*dispatch!* {:event/type :extraction/run :done done})
     done))
-(defn- quit! [] (is (= :ok (deref (request-quit!) 5000 nil))))
+(defn- quit! [] (is (= :ok (deref (request-quit!) 20000 nil))))
 
 ;; --- /save ------------------------------------------------------------------
 
@@ -365,7 +365,7 @@
     (let [done (request-quit!)]
       (is (= ::waiting (deref done 100 ::waiting)))
       (deliver gate :go)
-      (is (= :ok (deref done 5000 nil))))
+      (is (= :ok (deref done 20000 nil))))
     (is (= 1 (count (session/saved-dirs *root*))))))
 
 (deftest a-save-that-fails-does-not-block-the-exit

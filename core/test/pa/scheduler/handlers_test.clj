@@ -135,3 +135,26 @@
   (testing ":scheduler/periodic-reflection returns only a :reflection/run effect"
     (let [fx ((handler :scheduler/periodic-reflection) {:db (base-db)})]
       (is (= {:reflection/run {}} fx)))))
+
+;; ---------------------------------------------------------------------------
+;; What is kept on disk
+;; ---------------------------------------------------------------------------
+
+(deftest a-reminder-is-saved-and-knows-when-it-was-due
+  (let [note {:id "t1" :type :reminder :due-at 5 :payload {:text "x"}}
+        fx   ((handler :reminder/due) {:db (base-db) :event {:task/id "t1" :task/fire-at 5 :task/payload {:text "x"}}})]
+    (is (= note (:notification/write fx)))
+    (is (= [note] (get-in fx [:db :notifications/pending])))
+    (is (= 1 (count (get-in ((handler :notifications/loaded) {:db (:db fx) :event {:notifications [note]}})
+                            [:db :notifications/pending])))
+        "one that is already pending is not added again")))
+
+(deftest only-pending-reminders-are-deleted
+  (let [db      (assoc (base-db) :notifications/pending [{:id "r1" :type :reminder}
+                                                         {:id "n1" :type :command/error}
+                                                         {:id "r2" :type :reminder}])
+        deleted (fn [event] (:notification/delete ((handler (:event/type event)) {:db db :event event})))]
+    (is (= ["r1" "r2"] (deleted {:event/type :notifications/clear})))
+    (is (= ["r2"] (deleted {:event/type :notification/dismiss :notification/id "r2"})))
+    (is (nil? (deleted {:event/type :notification/dismiss :notification/id "n1"})) "never saved")
+    (is (nil? (deleted {:event/type :notification/dismiss :notification/id "../config"})))))

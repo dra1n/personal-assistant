@@ -164,8 +164,11 @@
 (defn append-history [db entry]
   (update db :history/entries append-capped history-limit entry))
 
-(defn add-notification [db notification]
-  (update db :notifications/pending (fnil conj []) notification))
+(defn add-notification
+  "One that is already pending under the same id is replaced."
+  [db {:keys [id] :as notification}]
+  (update db :notifications/pending
+          #(conj (filterv (fn [n] (or (nil? id) (not= id (:id n)))) %) notification)))
 
 (defn clear-notifications [db]
   (assoc db :notifications/pending []))

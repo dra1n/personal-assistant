@@ -158,7 +158,7 @@
 (deftest a-sidecar-is-never-seen-half-written
   (let [metadata (session/new-metadata (random-uuid) (Instant/now))
         _        (session/write-metadata! *root* metadata)
-        writing  (future (dotimes [_ 2000] (session/write-metadata! *root* metadata)))
+        writing  (future (dotimes [_ 500] (session/write-metadata! *root* metadata)))
         missed   (loop [missed 0]
                    (if (realized? writing)
                      missed

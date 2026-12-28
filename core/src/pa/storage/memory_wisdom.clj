@@ -1,6 +1,7 @@
 (ns pa.storage.memory-wisdom
   (:require [clojure.java.io :as io]
-            [clojure.string :as str]))
+            [clojure.string :as str]
+            [pa.storage.fs :as fs]))
 
 ;; ---------------------------------------------------------------------------
 ;; Wisdom writer
@@ -80,7 +81,7 @@
                                 (str/join "\n" all)
                                 (when (seq all) "\n"))]
       (io/make-parents (wisdom-file root))
-      (spit (wisdom-file root) content)
+      (fs/replace-file! (wisdom-file root) content)
       all)))
 
 (defn read-items
@@ -102,5 +103,5 @@
                              (str/join "\n" all)
                              (when (seq all) "\n"))]
       (io/make-parents (wisdom-file root))
-      (spit (wisdom-file root) content)
+      (fs/replace-file! (wisdom-file root) content)
       all)))

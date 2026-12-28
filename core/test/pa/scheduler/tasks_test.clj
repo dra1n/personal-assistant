@@ -132,3 +132,15 @@
       (tasks/advance-task! *tmp-root* task 1000)
       (let [reloaded (first (tasks/load-tasks *tmp-root*))]
         (is (= (+ 1000 3600000) (:task/fire-at reloaded)))))))
+
+(deftest what-is-not-a-task-is-skipped
+  (let [task  (tasks/make-task {:type :reminder/due :fire-at 1})
+        write #(spit (io/file *tmp-root* "tasks" "scheduled" %1) %2)]
+    (tasks/write-task! *tmp-root* task)
+    (write "empty.edn" "")
+    (write "torn.edn" "{:task/id \"x\" :task/ty")
+    (write "other.edn" "[1 2]")
+    (write "no-time.edn" (pr-str (assoc task :task/fire-at nil)))
+    (write "bad-interval.edn" (pr-str (assoc task :task/interval-ms "daily")))
+    (is (= [task] (tasks/load-tasks *tmp-root*)))
+    (is (= 6 (count (.list (io/file *tmp-root* "tasks" "scheduled")))) "they are left to be looked at")))
