@@ -158,3 +158,40 @@
     (is (= ["r2"] (deleted {:event/type :notification/dismiss :notification/id "r2"})))
     (is (nil? (deleted {:event/type :notification/dismiss :notification/id "n1"})) "never saved")
     (is (nil? (deleted {:event/type :notification/dismiss :notification/id "../config"})))))
+
+;; ---------------------------------------------------------------------------
+;; Popups
+;; ---------------------------------------------------------------------------
+
+(deftest a-reminder-is-shown-when-it-comes-due-only
+  (let [fx ((handler :reminder/due) {:db (base-db) :event {:task/id "t1" :task/payload {:text "x"}}})]
+    (is (= "t1" (get-in fx [:popup/show :id])))
+    (is (= [:db] (keys ((handler :notifications/loaded)
+                        {:db (base-db) :event {:notifications [(:popup/show fx)]}}))))))
+
+(deftest the-popups-of-dismissed-reminders-are-removed
+  (let [db      (assoc (base-db) :notifications/pending [{:id "r1" :type :reminder}
+                                                         {:id "n1" :type :command/error}])
+        removed (fn [event] (:popup/remove ((handler (:event/type event)) {:db db :event event})))]
+    (is (= ["r1"] (removed {:event/type :notifications/clear})))
+    (is (= ["r1"] (removed {:event/type :notification/dismiss :notification/id "r1"})))
+    (is (nil? (removed {:event/type :notification/dismiss :notification/id "n1"})))))
+
+(deftest snoozing-schedules-the-same-reminder-again
+  (let [db     (assoc (base-db) :notifications/pending [{:id "r1" :type :reminder :due-at 5 :payload {:text "x"}}
+                                                        {:id "n1" :type :command/error}])
+        snooze (fn [id] ((handler :notification/snooze)
+                         {:db db :now fixed-now :event {:notification/id id :delay-ms 600000}}))
+        fx     (snooze "r1")
+        task   {:task/id          "r1"
+                :task/type        :reminder/due
+                :task/payload     {:text "x"}
+                :task/fire-at     (+ (.toEpochMilli fixed-now) 600000)
+                :task/interval-ms nil}]
+    (is (= task (:task/write fx)))
+    (is (= [task] (get-in fx [:db :tasks/scheduled])))
+    (is (= {:event/type :notification/dismiss :notification/id "r1"} (:dispatch fx))
+        "by an event, which is handled once the task is on disk")
+    (is (nil? (:notification/delete fx)))
+    (is (nil? (snooze "n1")) "not a reminder")
+    (is (nil? (snooze "gone")) "no longer pending")))

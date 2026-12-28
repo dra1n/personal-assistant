@@ -29,6 +29,7 @@
                                             :payload (:task/payload event)}]
                           {:db                 (tr/add-notification db notification)
                            :notification/write notification
+                           :popup/show         notification
                            :tap                {:reminder/due notification}
                            :trace              {:event/type :reminder/due :task/id (:task/id event)}})))
 
@@ -46,7 +47,8 @@
                   :when (and (= :reminder type) (dismissed? id))]
               id)]
     (cond-> {:db db'}
-      (seq ids) (assoc :notification/delete (vec ids)))))
+      (seq ids) (assoc :notification/delete (vec ids)
+                       :popup/remove        (vec ids)))))
 
 (registry/reg-handler :notifications/clear
                       (fn [{:keys [db]}]
@@ -56,6 +58,19 @@
                       (fn [{:keys [db event]}]
                         (let [id (:notification/id event)]
                           (dismiss db (tr/dismiss-notification db id) #(= id %)))))
+
+;; The same reminder, due later, so its task takes the notification's id. Dismissing is
+;; an event of its own because the task must be on disk before the notification is
+;; deleted there: a crash in between shows the reminder twice instead of losing it.
+(registry/reg-handler :notification/snooze
+                      (fn [{:keys [db event now]}]
+                        (let [{:keys [delay-ms] :notification/keys [id]} event]
+                          (when-let [{:keys [payload]} (some #(when (and (= id (:id %)) (= :reminder (:type %))) %)
+                                                             (queries/notifications db))]
+                            (let [task (tasks/snoozed-task id payload (+ (.toEpochMilli now) delay-ms))]
+                              {:db         (tr/register-scheduled-task db task)
+                               :task/write task
+                               :dispatch   {:event/type :notification/dismiss :notification/id id}})))))
 
 ;; ---------------------------------------------------------------------------
 ;; Task commands

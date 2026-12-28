@@ -190,6 +190,23 @@
         (is (eventually #(seq (files "tasks/completed"))))
         (is (= [(:task/id task)] (map :id (pending))))))))
 
+(deftest a-snoozed-reminder-comes-back
+  (.mkdirs (io/file *root* "notifications"))
+  (let [task (past-task :reminder/due {:text "stretch"})
+        id   (:task/id task)]
+    (tasks/write-task! *root* task)
+    (with-process
+      (fn [dispatch!]
+        (is (eventually #(seq (files "tasks/completed"))))
+        (dispatch! {:event/type :notification/snooze :notification/id id :delay-ms 1})
+        (is (eventually #(empty? (files "notifications"))))
+        (is (= [(str id ".edn")] (files "tasks/scheduled")))
+        (is (empty? (pending)))))
+    (with-process
+      (fn [_]
+        (is (eventually #(= [id] (map :id (pending)))) "in the next process too")
+        (is (eventually #(empty? (files "tasks/scheduled"))))))))
+
 (deftest a-damaged-task-file-does-not-stop-the-others
   (spit (io/file *root* "tasks/scheduled/torn.edn") "")
   (tasks/write-task! *root* (past-task :reminder/due {:text "good"}))

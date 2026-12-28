@@ -19,6 +19,7 @@
             [pa.db.sqlite]
             [pa.memory.indexer]
             [pa.llm.component]
+            [pa.notifier]
             [pa.scheduler.core]
             [pa.session.effects]
             [pa.session.handlers]

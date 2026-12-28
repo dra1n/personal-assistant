@@ -21,6 +21,11 @@
    :task/fire-at     fire-at
    :task/interval-ms interval-ms})
 
+(defn snoozed-task
+  "A reminder that came due before, under the same id."
+  [id payload fire-at]
+  (assoc (make-task {:type :reminder/due :payload payload :fire-at fire-at}) :task/id id))
+
 (defn- safe-filename [id]
   (str/replace id "/" "_"))
 

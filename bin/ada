@@ -30,14 +30,15 @@ usage() {
   cat <<TEXT
 Usage: ada [command]
 
-  (none)           open the assistant in this terminal, starting the core if needed
-  daemon           run the core in the foreground, without a user interface
-  start            run the core in the background, unless it is running
-  status           say whether the core is running
-  stop             stop the core, saving the open session
-  logs             follow the core's log
-  install-agent    start the core at login and keep it running (macOS)
-  uninstall-agent  undo install-agent
+  (none)            open the assistant in this terminal, starting the core if needed
+  daemon            run the core in the foreground, without a user interface
+  start             run the core in the background, unless it is running
+  status            say whether the core is running
+  stop              stop the core, saving the open session
+  logs              follow the core's log
+  install-agent     start the core at login and keep it running (macOS)
+  uninstall-agent   undo install-agent
+  install-notifier  show reminders as notifications (macOS)
 TEXT
 }
 
@@ -243,6 +244,58 @@ install_jar() {
   mv "$home/app/ada.jar.new" "$home/app/ada.jar"
 }
 
+# What a clicked notification opens, in the terminal the person has chosen for .command
+# files. It runs the installed jar, like the agent.
+opener_text() {
+  cat <<TEXT
+#!/bin/bash
+export PA_HOME=$(printf %q "$home")
+exec $(printf %q "$1") --enable-native-access=ALL-UNNAMED -cp $(printf %q "$home/app/ada.jar") clojure.main -m pa.ui.core
+TEXT
+}
+
+# Reminders are shown in clients without it, so what goes wrong here is not fatal.
+install_notifier_app() {
+  if ! xcrun --find swiftc >/dev/null 2>&1; then
+    echo "Reminders will not be shown as notifications: that needs Apple's command line"
+    echo "tools. Run xcode-select --install, then: ada install-notifier"
+    return 1
+  fi
+  if ! "$project_root/notifier-macos/build"; then
+    echo "The notifier could not be built, so reminders will not be shown as notifications." >&2
+    return 1
+  fi
+  opener_text "$(find_java)" >"$home/app/Ada.command"
+  chmod +x "$home/app/Ada.command"
+  rm -rf "$home/app/Ada.app"
+  cp -R "$project_root/notifier-macos/target/Ada.app" "$home/app/Ada.app"
+
+  echo "macOS may ask whether Ada may send notifications. Waiting up to a minute for the answer."
+  local answer="$home/logs/notifier-permission.log"
+  : >"$answer"
+  open -n --stdout "$answer" "$home/app/Ada.app" --args --ask-permission || true
+  local deadline=$((SECONDS + 60))
+  until [ -s "$answer" ] || [ $SECONDS -ge $deadline ]; do sleep 0.2; done
+  if grep -q '"authorized":true' "$answer"; then
+    echo "Reminders are shown as notifications."
+  elif [ -s "$answer" ]; then
+    echo "macOS does not let Ada send notifications. Allow it in System Settings, Notifications."
+  else
+    echo "There is no answer yet. The question is still open in Notification Center."
+  fi
+}
+
+install_notifier() {
+  if ! command -v launchctl >/dev/null; then
+    echo "install-notifier needs macOS." >&2
+    return 1
+  fi
+  install_jar
+  install_notifier_app || return 1
+  look
+  if [ -n "$pid" ]; then echo "The running core takes it up when it is next started."; fi
+}
+
 install_agent() {
   if ! command -v launchctl >/dev/null; then
     echo "install-agent needs launchd, which only macOS has." >&2
@@ -257,6 +310,7 @@ install_agent() {
     return 1
   fi
   install_jar
+  install_notifier_app || true
   launchctl bootout "$service" 2>/dev/null || true
   mkdir -p "$(dirname "$plist")"
   plist_text "$java" >"$plist"
@@ -301,6 +355,7 @@ case "${1:-}" in
   logs)            logs ;;
   install-agent)   shift; install_agent "$@" ;;
   uninstall-agent) uninstall_agent ;;
+  install-notifier) install_notifier ;;
   help|-h|--help)  usage ;;
   *)               usage >&2; exit 2 ;;
 esac

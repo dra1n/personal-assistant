@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Builds target/Ada.app, signed for this machine only. Needs the Swift compiler of Xcode
+# or its command line tools, but no Xcode project.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+
+app=target/Ada.app
+iconset=target/Ada.iconset
+rm -rf target
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$iconset"
+
+cp Info.plist "$app/Contents/Info.plist"
+swiftc -O -target "$(uname -m)-apple-macosx13.0" main.swift -o "$app/Contents/MacOS/Ada"
+
+for size in 16 32 128 256 512; do
+  sips -z $size $size icon.png --out "$iconset/icon_${size}x${size}.png" >/dev/null
+  sips -z $((size * 2)) $((size * 2)) icon.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$iconset" -o "$app/Contents/Resources/Ada.icns"
+
+codesign --force --sign - "$app"
+codesign --verify --strict "$app"

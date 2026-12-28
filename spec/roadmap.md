@@ -2400,6 +2400,34 @@ Spec: [2026-12-28-durable-reminders](2026-12-28-durable-reminders/requirements.m
 
 ---
 
+## Phase 11c — OS Notifications
+
+Goal: A reminder that comes due is shown by macOS itself, whether or not a terminal is open. Phase
+11 left delivery out: a reminder nobody is attached for is recorded, and seen at the next
+connection.
+
+Spec: [2026-12-28-os-notifications](2026-12-28-os-notifications/requirements.md).
+
+A small Swift app, `Ada.app`, posts the notifications and reports clicks. The core starts it as a
+child process and exchanges JSON lines with it, so every decision stays in the core. It is not a
+client of `pa.protocol`: a client that is always connected would keep the session from ever closing.
+
+- [x] Add `notifier-macos/`: the Swift source, its `Info.plist` and icon, and a script that builds
+  and signs `Ada.app` without an Xcode project
+- [x] Build and install the app into `<PA_HOME>/app/` with `ada install-agent`, and ask for
+  permission there, while the person is present
+- [x] Add a daemon-only component that starts the app, starts it again if it ends, and does nothing
+  where there is no app
+- [x] Post a notification when a reminder comes due, and not for those loaded at startup
+- [ ] Dismiss from the notification, and remove the notification when the reminder is dismissed in a
+  client
+- [x] Open the assistant when the notification is clicked
+- [ ] Snooze from the notification, which schedules the reminder again
+- [ ] Check what the trial on 2026-12-28 left open: the buttons, permission after a rebuild, and
+  running under launchd
+
+---
+
 ## Phase 12 — Personality & Long-Term Evolution
 
 Goal: Evolve the assistant into a durable long-term system.

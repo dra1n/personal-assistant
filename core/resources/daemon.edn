@@ -7,4 +7,9 @@
              ;; one, so nobody may start one before it has looked.
              :recovery #ig/ref :pa.session/recovery
              :port     #setting [:server :port]
-             :secret   #setting [:server :secret]}}
+             :secret   #setting [:server :secret]}
+
+ :pa/notifier {:logging    #ig/ref :pa.logging/timbre
+               :fs         #ig/ref :storage/fs
+               :dispatcher #ig/ref :pa.runtime/dispatcher
+               :enabled?   true}}

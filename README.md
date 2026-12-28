@@ -36,6 +36,17 @@ ada daemon          # the core alone, in the foreground
 ada install-agent   # start it at login and keep it running (macOS)
 ```
 
+### Notifications (macOS)
+
+`ada install-agent` also installs `Ada.app`, with which the core shows reminders as macOS
+notifications, whether or not a terminal is open. `ada install-notifier` installs only that, for a
+core started in another way. Both need Apple's command line tools (`xcode-select --install`), and
+macOS asks once whether Ada may send notifications.
+
+A notification can be dismissed or snoozed, and clicking it opens the assistant in a terminal:
+whichever app opens `.command` files, which is Terminal unless you change it in Finder. How long
+notifications stay on the screen is set in System Settings, Notifications, Ada.
+
 The core keeps the code, configuration and environment variables it was started with. After
 changing any of them, `ada stop`, and the next `ada` starts it afresh.
 
@@ -122,6 +133,7 @@ protocol/      — what the core and its clients share (.cljc)
 core/          — the assistant itself, without a UI
 ui-tui/        — the terminal client
 app-tui/       — both in one process, for development; REPL helpers in dev/
+notifier-macos/ — Ada.app, which shows reminders as macOS notifications (Swift)
 test-runner/   — finds and runs a module's tests
 spec/          — feature specs, plans, validation checklists
 deps.edn       — runs the app and the REPL from here; each module has its own
