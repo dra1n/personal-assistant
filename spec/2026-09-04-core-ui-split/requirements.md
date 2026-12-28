@@ -19,14 +19,14 @@ honest.
 
 - **Process-lifetime hygiene** — cap `:events/recent` (`pa.runtime.dispatcher/process-event!`)
   and `pa.state.db/trace-log`, both unbounded `conj` sites that are harmless in a
-  session-scoped process and a leak in one that runs for a month. Decide what a restarted
-  core shows (see Open decisions: after Phase 10 there is no active session to restore), and
-  bound `:conversation` in memory. Audit the scheduler's `ig/init-key` catch-up and 24h/7d heartbeat
+  session-scoped process and a leak in one that runs for a month. A restarted
+  core starts empty and `:conversation` is bounded by its session, not trimmed (decisions 4 and
+  5). Audit the scheduler's `ig/init-key` catch-up and 24h/7d heartbeat
   cadence for session-start assumptions, and the Timbre file appender for rotation.
 - **Runtime state shape** — rename `:ui/notifications` → `:notifications/pending` and
   `:ui/history` → `:history/entries` (`pa.state.db`, `pa.state.transitions`,
   `pa.state.queries`, `pa.runtime.handlers`, `pa.ui.app`, `pa.ui.view`, and their tests).
-  Remove `:app/quit-ready?` from broadcast state entirely. Add a monotonic `:db/rev`
+  Keep `:app/quit-ready?` out of what clients receive, and remove it in Group 7. Add a monotonic `:db/rev`
   incremented in the `:db` effect (`pa.runtime.executor`). Implement `project-for-client`,
   including Phase 10's `:session/current` so every client renders which session it is
   looking at, and a state push on `/load` so a session switch is not silently local.
@@ -37,7 +37,7 @@ honest.
 - **Wire protocol** — a new `pa.protocol` namespace in core: envelope construction, spec
   validation, and an allowlist of client-originable event types. Four message kinds
   (`:event`, `:op` client→core; `:state`, `:stream`, `:reply` core→client). Ops:
-  `:session/hello`, `:commands/list`, `:history/page`, `:mcp/resources`, `:session/extract`.
+  `:client/hello`, `:client/bye`, `:commands/list`, `:mcp/resources`.
   Server-side slash-command parsing, with one client event carrying the raw submitted text.
   Reconnect/resync via `:db/rev`. A documented
   optimistic-echo rule.
@@ -53,9 +53,9 @@ honest.
   `KeepAlive` job does not re-resolve deps from a working tree on every restart.
 - **Detach vs. shutdown** — `/quit` and `Ctrl-C` detach; shutdown is `ada stop` or
   `launchctl` only. Phase 10 already closes a session — extract, name, save — on `/load`,
-  `/new`, exit and crash recovery; this phase decides whether the last client leaving is
-  another such close, after a grace period, and makes `ada stop` wait for closes in progress.
-- **Module split** — `core/`, `ui-tui/`, `app-tui/` via `tools.deps` `:local/root`;
+  `/new`, exit and crash recovery; the last client leaving becomes another such close (decision
+  3), and this phase makes `ada stop` wait for closes in progress.
+- **Module split** — `protocol/`, `core/`, `ui-tui/`, `app-tui/` via `tools.deps` `:local/root`;
   `resources/system.edn` split into a core fragment plus a per-app overlay; TUI converted to
   a protocol client; an in-process mode preserved for REPL development.
 
@@ -91,11 +91,10 @@ honest.
    Concurrent `:user/message` from two clients is already serialized by the dispatcher's
    single go-loop, so turn ordering is correct for free.
 2. **Session switching is global, and that is a decision rather than an accident.** `/load`
-   from one client replaces the conversation every other client is rendering. Phase 10 builds
-   it single-client, where this is unambiguous; here it is either accepted and broadcast
-   loudly, or promoted from a local action into an op the other clients must follow.
+   from one client replaces the conversation every other client is rendering. That is
+   the point of a single session (decisions 1 and 2 below), and the state push carries it.
 3. **Events in, state out; ops for everything else.** Pure event/state does not cover the
-   initial snapshot, history pagination, the command list, or extraction on the way out.
+   initial snapshot, the command list, or saying goodbye.
    Those are request/response and get an explicit correlated `:op/id` rather than being
    smuggled through the event stream.
 4. **Transit on the wire.** The namespaced-keyword event maps that already flow through
@@ -118,9 +117,8 @@ honest.
 9. **`:app/quit-ready?` stops being shared state.** The renames in Runtime state shape move
    keys that are correctly global; this one is genuinely per-connection. `pa.ui.app`'s
    `:runtime/db-updated` branch quits the charm program the moment a snapshot carries it, so
-   with two clients attached, one quitting tears the other down. It becomes the reply to a
-   `:session/extract` op, with core-side idempotency kept as a private guard clients never see.
-   Whether that op is still needed is an open decision below.
+   with two clients attached, one quitting tears the other down. Quitting
+   a client becomes a detach, so nothing replaces it (decision 8).
 10. **Slash-command parsing is server-side.** `pa.ui.app` currently calls `command-event` and
    constructs `:command/rejected` itself (`pa.commands.parse` + `pa.commands.registry`), so
    every new UI would reimplement it. Clients send raw text; the core answers with an event.
@@ -132,59 +130,67 @@ honest.
     socket, because one transport serves both a local desktop client and (later, over the
     network) a phone.
 13. **One discovery file, not two.** `<PA_HOME>/daemon.edn` carries `{:pid :port :started-at
-    :version}` and doubles as the single-instance lock, so a pidfile and a port file cannot
+    :protocol-version}` and doubles as the single-instance lock, so a pidfile and a port file cannot
     skew. Local clients fall back to it; non-co-located clients get explicit host/port/secret
     in their own config, and both paths go through one connect function now so a second one
     does not appear later.
 
-## Open decisions to settle in Group 1
+## Decisions settled in Group 1
 
-These are listed in the roadmap as decisions rather than tasks. They are settled explicitly
-and recorded here before the code that depends on them is written.
+Settled with the user on 2026-12-25, before any code depended on them.
 
-- **`:conversation` growth policy on the wire.** A long session eventually makes every
-  snapshot large regardless of projection. Either window it (client requests a range via an
-  op) or accept full sends until measured otherwise — but decide deliberately rather than
-  discovering it.
-- **Where `dev/` lands.** `dev/user.clj`'s `set-prep!` builds the whole
-  `config/system-config`, so after the split it either belongs to `app-tui` and keeps handing
-  the REPL the fused graph, or splits so `core` carries its own daemon-only prep. This is the
-  in-process-mode question seen from the other side; answer both at once or the REPL and the
-  app drift apart.
-- **Whether last-client-detach should close the active session.** Phase 10 already answers
-  the harder half of this — extraction is part of closing a session (`/load`, `/new`, exit,
-  crash recovery; not `/save`, which writes no memories), so no timer stands in for a session
-  boundary. What is left is a policy call: does the last client leaving end the session, or
-  does it stay open for the next client to resume? If it ends it, the close waits out a grace
-  period that a reconnect cancels, and `ada stop` forces it. If it stays open, a session
-  nobody switches away from is not extracted until `ada stop`.
-- **What a restarted core shows.** The roadmap says to replay the active session, but there is
-  none to replay: a clean stop closes it, and crash recovery closes it too, on purpose, so a
-  crash loop cannot reopen the same session every boot (Phase 10 design decision 6). The
-  choice is an empty conversation with `/load` one step away, or reopening the most recent
-  saved session. *Recommended: start empty*, which is what Phase 10 already does and keeps
-  that decision intact.
-- **Whether `:session/extract` is still an op.** It was specified when quitting a client was
-  what triggered extraction. With quit meaning detach and Phase 10 closing sessions itself, no
-  client needs to ask for one; only `ada stop` waits, and it stops the process rather than
-  calling an op. *Recommended: drop it*, along with its tests, unless the detach decision
-  needs it. The names also collide: Phase 10 uses `:session/*` for conversations, while
-  `:session/hello` is about a connection. *Recommended: `:client/hello`.*
-- **What `ui-tui` may depend on in core.** Client and core are separate processes, but the TUI
-  requires pure core namespaces today: `pa.state.queries`, `pa.state.db`,
-  `pa.commands.{args,parse,registry}`, `pa.storage.session/dir-name` and
-  `pa.tools.mcp/resource-label`. Either `ui-tui` depends on `core/` as a library, which pulls
-  SQLite and the rest into the client's classpath, or the shared pure parts get a small module
-  of their own. Decision 5 only settles the other direction.
-- **How a saved session continued before a crash gets extracted.** Recovery only looks at
-  unsaved `.live-*` directories, so turns added to a saved session since its last close wait
-  until it is next loaded and closed (roadmap, Detach vs. shutdown).
-- **What `/load` and `/save` mean with two clients attached.** Phase 10 builds them
-  single-client. With N clients, `/load` is one client replacing everyone's conversation —
-  either broadcast loudly as a state push, or promoted into an op the others must follow.
-  `/clear`, `/new`, and the output of `/help` and `/sessions` are shared in the same way,
-  because they all change `:conversation`. Two facts help: switching is already refused while
-  a turn is in flight, whichever client asks, and the outgoing session is saved, not lost.
+1. **One daemon, one session, whichever client you use.** This is a feature, not a limitation
+   to work around. Clients that connect while a session is active join it. If none is active
+   they all see an empty conversation, and the first message from any of them starts the
+   session; the dispatcher handles events one at a time, so simultaneous first messages cannot
+   start two.
+2. **`/load`, `/new`, `/clear` and `/save` apply to everyone**, through the ordinary state
+   push. No special op. Switching mid-turn is already refused, whichever client asks.
+3. **The last client leaving closes the session.** Launching a client afterwards starts a new
+   one, as today.
+   - *Quitting* (`Ctrl-C`, `/quit`) the last client closes it at once.
+   - *Losing the connection* of the last client (sleep, network, a phone in the background)
+     closes it after 10 minutes, unless a client connects first.
+   - Either way the close waits for a reply in progress, because switching is refused mid-turn.
+   - While another client is attached, nothing closes.
+
+   The core has to tell the two apart, so quitting sends an explicit goodbye
+   (`:client/bye`) before the socket closes.
+4. **A restarted core starts empty.** The session that was open is saved and `/load` brings it
+   back. This keeps Phase 10 design decision 6.
+5. **`:conversation` is not trimmed in memory.** The prompt is built from it, so trimming would
+   make the model forget in order to save memory that is not short: the largest saved session
+   is 444 KB. The session is the bound. A model's context window is a separate problem, and
+   not this phase's.
+6. **On the wire, every turn is sent, without what no client draws.** Tool output is cut to a
+   preview and attachment contents are left out (their name, type and error stay). In that
+   444 KB session 400 KB is tool output, of which the TUI draws three lines per result. No
+   windowing until something measured asks for it.
+7. **Input history is capped at 50 entries in memory**, the number already loaded at startup,
+   and is sent whole. `:history/page` is dropped: nothing would call it.
+8. **`:session/extract` is dropped, and `:session/hello` is `:client/hello`.** Closing a session
+   extracts it, and only `ada stop` waits for that. `:app/quit-ready?` stays until the TUI is a
+   client (Group 7), because the in-process TUI quits on it; until then it is simply not
+   projected.
+9. **Client and core share a small module, `protocol/`**: `pa.protocol`, `pa.state.queries` and
+   the pure part of command-line parsing. It depends on neither side and is written as `.cljc`,
+   because web and mobile clients will most likely be ClojureScript. `ui-tui` depending on
+   `core/` would put SQLite on every client's classpath.
+10. **The module split comes right after Group 1, not last.** Separate repositories are the
+    likely destination, with web and mobile clients beside the TUI, so the boundary is enforced
+    from the start. One repository for now: nearly every group changes the protocol. For the
+    same reason clients check a **protocol version**, not the app's version; separate repos
+    release at different times. Wire encoding sits behind one function, so another format could
+    be added without touching the rest.
+11. **`dev/` belongs to `app-tui`**, which runs the combined graph in-process. **It takes the
+    same single-instance lock as the daemon**, so a REPL beside a running daemon needs its own
+    `PA_HOME`. Once the recovery guard is deleted, a REPL without the lock would treat the
+    daemon's open session as a crashed one and rename its directory.
+12. **Recovery also closes saved sessions that were continued before a crash**: those whose
+    `:session/ended-at` is missing or older than the last event in their log. Closing skips
+    turns already extracted, so a false match costs a log read. A sidecar without
+    `:session/extracted-turns` predates the marker and is left alone, as `/load` treats it as
+    fully extracted.
 
 ## Findings from the Phase 10 code
 
@@ -229,6 +235,16 @@ something this spec assumed when it was written.
   reads the `:pa.ui/terminal` component. Nothing else in core depends on the UI.
 - **transit-clj and http-kit are already on the classpath**, but only through Portal. Both need
   to be declared in `core/deps.edn`.
+- **An `:arg-spec` can hold functions**: `:current-fn` (`/markdown`) and `:options-fn` (`/load`),
+  neither of which can be sent. `:options-fn` is never called. `:current-fn` can become the key
+  of the setting it reads. MCP servers add and remove commands as they connect, so the command
+  list needs a push, like the resource list.
+- **Only the client that sent a message shows the reply streaming.** The TUI opens its live
+  preview when Enter is pressed on something that is not a command, which neither a second
+  client nor one that sends raw text can know. `:turn/in-flight?` goes in the projection and
+  opens the preview instead.
+- **`:tool/results` and `:memories` also grow forever**, the first with every full tool result.
+  Nothing outside tests and the REPL reads either one.
 - **`Instant` does not survive transit by default**, and session dates read from `session.edn`
   are `java.util.Date` while live ones are `Instant`. The protocol needs a handler for
   `Instant` and should settle on one type.

@@ -24,7 +24,7 @@
   (log/info "scheduler: firing" {:task/id (:task/id task) :task/type (:task/type task)})
   (dispatch! (merge {:event/type (:task/type task)} task))
   (if (:task/interval-ms task)
-    (dispatch! {:event/type :task/advanced :task (tasks/advance-task! root task)})
+    (dispatch! {:event/type :task/advanced :task (tasks/advance-task! root task (now-ms))})
     (do
       (tasks/complete-task! root task)
       (dispatch! {:event/type :task/completed :task/id (:task/id task)}))))
@@ -33,9 +33,14 @@
 ;; Ticker — reads task state from db/db
 ;; ---------------------------------------------------------------------------
 
+;; One task that cannot be written to disk must not end the ticker, which would
+;; silence every reminder until the process restarts.
 (defn- run-due! [root dispatch!]
   (doseq [task (queries/due-tasks (db/current-db) (now-ms))]
-    (process-task! root dispatch! task)))
+    (try
+      (process-task! root dispatch! task)
+      (catch Exception e
+        (log/error e "scheduler: task failed" {:task/id (:task/id task)})))))
 
 (defn- emit-state! []
   (tap> {:scheduler/tick

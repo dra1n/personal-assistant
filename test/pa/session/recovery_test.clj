@@ -207,3 +207,76 @@
                          (swap! seen conj (:session/dir session))
                          (deliver done :ok)))
     (is (= [good] @seen))))
+
+;; ---------------------------------------------------------------------------
+;; Saved sessions
+;; ---------------------------------------------------------------------------
+
+(defn- saved!
+  "A saved session directory holding events, with metadata over a new sidecar."
+  [dir-name events metadata]
+  (let [dir (str (io/file (root) dir-name))]
+    (.mkdirs (io/file dir))
+    (session/write-metadata! dir (merge (session/new-metadata (random-uuid) (session/started-at dir-name))
+                                        {:session/title "WAL" :session/slug "wal"}
+                                        metadata))
+    (spit (session/events-path dir) "")
+    (run! #(events/append-event! (session/events-path dir) %) events)
+    (touch! dir hour-ms)
+    dir))
+
+(def ^:private before-the-events (Instant/parse "2026-09-04T11:00:00Z"))
+(def ^:private after-the-events (Instant/parse "2026-09-04T13:00:00Z"))
+
+(deftest a-saved-session-continued-before-a-crash-is-closed
+  (let [dir         (saved! "2026-09-04T14-32-wal"
+                            (into (exchange "extracted already") (exchange "added since"))
+                            {:session/ended-at        before-the-events
+                             :session/extracted-turns 2})
+        calls       (atom [])
+        extractions (atom [])]
+    (with-recovery (naming-llm calls extractions)
+      (fn [_]
+        (is (= [dir] (session/saved-dirs (root))) "it keeps its name")
+        (is (empty? @calls))
+        (is (= 1 (count @extractions)))
+        (is (str/includes? (first @extractions) "added since"))
+        (is (not (str/includes? (first @extractions) "extracted already")))
+        (let [metadata (session/read-metadata dir)]
+          (is (= 4 (:session/extracted-turns metadata) (:session/message-count metadata)))
+          (is (= #inst "2026-09-04T12:00:00Z" (:session/ended-at metadata))))))
+    (testing "and only once"
+      (is (empty? (recovery/unclosed-saved-dirs (root) (System/currentTimeMillis)))))))
+
+(deftest which-saved-sessions-were-never-closed
+  (let [found? (fn [n metadata]
+                 (let [dir (saved! (str "2026-09-04T14-3" n "-wal") (exchange "q") metadata)]
+                   (boolean (some #{dir} (recovery/unclosed-saved-dirs
+                                          (root) (System/currentTimeMillis))))))]
+    (is (found? 0 {:session/ended-at nil}) "a /save, then a crash")
+    (is (found? 1 {:session/ended-at before-the-events}))
+    (is (not (found? 2 {:session/ended-at after-the-events})))
+    (is (not (found? 3 {:session/ended-at nil :session/extracted-turns nil}))
+        "predates the marker, so it was extracted when it was closed")))
+
+(deftest a-restart-starts-empty-and-the-last-session-loads-back
+  (saved! "2026-09-04T14-32-wal" (exchange "Why does WAL block writers?")
+          {:session/ended-at after-the-events :session/extracted-turns 2})
+  (let [store (ig/init-key :storage/events {:fs {:root *home*}})
+        disp  (ig/init-key :pa.runtime/dispatcher {:events store})
+        rec   (ig/init-key :pa.session/recovery {:events store :dispatcher disp})
+        until (fn [pred]
+                (loop [n 0]
+                  (cond (pred (db/current-db)) true
+                        (< n 200) (do (Thread/sleep 10) (recur (inc n)))
+                        :else false)))]
+    (try
+      (is (until #(= 1 (count (:sessions/saved %)))) "it is offered by /load")
+      (is (nil? (:session/current (db/current-db))))
+      (is (empty? (:conversation (db/current-db))))
+      ((:dispatch! disp) {:event/type :session/load-requested :name "wal"})
+      (is (until #(= 2 (count (:conversation %)))))
+      (is (= "WAL" (get-in (db/current-db) [:session/current :title])))
+      (finally
+        (ig/halt-key! :pa.session/recovery rec)
+        (async/close! (:channel disp))))))

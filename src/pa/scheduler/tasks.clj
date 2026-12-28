@@ -58,8 +58,13 @@
     (.delete (task-file root (:task/id task)))))
 
 (defn advance-task!
-  "Advance a repeating task's :task/fire-at by its interval and rewrite EDN. Returns updated task."
-  [root task]
-  (let [updated (update task :task/fire-at + (:task/interval-ms task))]
+  "Move a repeating task to its first :task/fire-at after now and rewrite EDN.
+  Returns updated task. Intervals missed while the process was down or the
+  machine asleep are skipped, not made up for, and the schedule keeps its phase:
+  a daily 9:00 task that ran late at 15:00 is next due at 9:00."
+  [root {:task/keys [fire-at interval-ms] :as task} now-ms]
+  (let [interval (max 1 interval-ms)
+        missed   (quot (max 0 (- now-ms fire-at)) interval)
+        updated  (assoc task :task/fire-at (+ fire-at (* interval (inc missed))))]
     (write-task! root updated)
     updated))

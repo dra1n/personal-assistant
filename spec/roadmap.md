@@ -1991,6 +1991,11 @@ OS notification and nothing in the tree to build one on — it surfaces when
 someone next connects. The deliverable is the seam plus the TUI
 converted to a client of it — proving the seam with one real consumer.
 
+The decisions this section leaves open were settled on 2026-12-25 and are recorded in
+[the phase's requirements](2026-09-04-core-ui-split/requirements.md#decisions-settled-in-group-1).
+Where the two differ, the requirements win: `:session/extract` and `:history/page` are dropped,
+`:session/hello` is `:client/hello`, and the module split comes first rather than last.
+
 ### Architecture principles
 
 - **One user, one conversation, one db.** `pa.state.db/db` stays a single

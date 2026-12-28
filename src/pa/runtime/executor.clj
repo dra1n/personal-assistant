@@ -81,7 +81,7 @@
 
 (defmethod execute-effect :trace [_ params _ctx]
   (let [entry (merge {:timestamp (java.time.Instant/now)} params)]
-    (swap! db/trace-log conj entry)))
+    (db/trace! entry)))
 
 ;; --- :tap --------------------------------------------------------------
 

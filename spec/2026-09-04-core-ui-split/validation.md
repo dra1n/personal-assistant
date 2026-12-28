@@ -4,10 +4,11 @@
 
 A long-lived core process runs independently of any UI: `ada daemon` starts it,
 `ada` attaches the TUI over a loopback WebSocket carrying transit frames, and `Ctrl-C` or
-`/quit` in the TUI detaches without touching the core. Reattaching resumes the same
-conversation from a projected snapshot keyed by `:db/rev`. Two clients attached at once both
+`/quit` in the TUI detaches without touching the core. A client that reconnects
+within the grace period resumes the same conversation from a projected snapshot keyed by
+`:db/rev`; a client launched after the last one quit starts a new session. Two clients attached at once both
 see every state transition, and neither can tear the other down. The scheduler fires with
-nobody connected and its notification is waiting on the next client's `:session/hello`.
+nobody connected and its notification is waiting on the next client's `:client/hello`.
 `core/` compiles and its full test suite passes with `de.timokramer/charm.clj` absent from its
 `deps.edn` — the boundary is enforced by the dependency graph, not by discipline. Nothing in
 runtime state grows without bound over a month-long process.
@@ -30,9 +31,7 @@ runtime state grows without bound over a month-long process.
 - [ ] Reconnect: a client that drops and re-`hello`s gets a snapshot consistent with the
       current `:db/rev`; interleaved deltas missed while disconnected do not corrupt the
       rendered conversation
-- [ ] Extraction op, if Group 1 keeps it: two clients issuing `:session/extract` concurrently run it once and both
-      get a reply; the guard holds and neither observes the other's run as state
-- [ ] No cross-client teardown: one client detaching, or asking for extraction, leaves every
+- [ ] No cross-client teardown: one client detaching leaves every
       other client's session untouched — the `:app/quit-ready?` regression, asserted directly
 - [ ] Boundary: `core` compiles and its full test suite passes with `de.timokramer/charm.clj`
       absent from its `deps.edn`
@@ -41,14 +40,16 @@ runtime state grows without bound over a month-long process.
 - [ ] Autostart race: two clients starting concurrently end up attached to one core, and the
       loser waits rather than erroring
 - [ ] Detach is not shutdown: a client disconnect leaves the dispatcher and scheduler running,
-      a reconnect inside the grace period cancels the pending close, and a
+      quitting the last client closes the session at once but not mid-turn, a reconnect within
+      10 minutes of a lost connection cancels the pending close, and a
       scheduler-raised notification survives having no clients
 - [ ] Bounded growth: `:events/recent` and `pa.state.db/trace-log` stay at their caps across
       an event volume well past the bound
-- [ ] Restart: a restarted core shows what the Group 1 decision says it should, and the session
+- [ ] Restart: a restarted core starts empty, and the session
       open before it stopped is saved and loads back in full with `/load`
 - [ ] Restart after a crash: with the lock held, recovery closes the session that just crashed
       on the first restart, however recently it was written to
+- [ ] A saved session continued before a crash has its new turns extracted at the next startup
 - [ ] An overdue repeating task fires once, not once per missed interval
 - [ ] Session switch under two clients: `/load` from one connection replaces the conversation
       in the other's next snapshot rather than leaving it rendering the old session
@@ -81,7 +82,7 @@ runtime state grows without bound over a month-long process.
 - [ ] `ada install-agent` writes a working LaunchAgent that survives a logout/login and a
       `kill -9` of the core
 - [ ] A reminder that comes due with no client attached is recorded in runtime state and
-      surfaces on the next `:session/hello` — recorded, not pushed; no OS notification is
+      surfaces on the next `:client/hello` — recorded, not pushed; no OS notification is
       expected
 - [ ] A slow or wedged client degrades only itself; the other client's conversation continues
       at full speed
@@ -91,18 +92,17 @@ runtime state grows without bound over a month-long process.
 - [ ] **TUI in daily use over the socket**: a full conversation with tool calls and MCP
       resources works end to end over the wire; @-mention completion is served by
       `:mcp/resources` and refreshes when an MCP server restarts mid-session; the header shows
-      the model name from `:session/hello`
+      the model name from `:client/hello`
 - [ ] Two TUIs attached to one core simultaneously: both render the same conversation, a
       message typed in one appears in the other, and quitting one leaves the other alive
 - [ ] Two TUIs and a session switch: `/load` in one is visible in the other, and the header in
       both shows the session that is actually active
 - [ ] The in-process development mode runs the same client code against direct channels with no
       daemon, and the REPL workflow (`start` / `stop` / `reset`) still works
-- [ ] SQLite WAL and the per-session `events.edn` write lock hold with a REPL and the daemon
-      both live, including the case both processes have the same session active — the
-      two-process case Phase 6 anticipated but never exercised
-- [ ] `runner.clj` test auto-discovery finds and runs tests across `core/`, `ui-tui/`, and
-      `app-tui/`
+- [ ] A REPL started on the daemon's `PA_HOME` is refused by the lock and says so, rather than
+      recovering the daemon's open session
+- [ ] `runner.clj` test auto-discovery finds and runs tests across `protocol/`,
+      `core/`, `ui-tui/`, and `app-tui/`
 - [ ] Portal still receives the state feed alongside the mult
 - [ ] The packaged artifact (uberjar or precomputed classpath) starts a core without resolving
       deps from the working tree, and a `git checkout` mid-edit does not take the core down
@@ -116,16 +116,16 @@ All of the following must be true:
    without it. This is blocking, not advisory — it is the only mechanical guarantee that the
    boundary is real.
 3. The TUI has been used for real work over the socket: a full conversation with tools and MCP,
-   `Ctrl-C` detaching without killing the core, and a reattach within the grace period, if
-   there is one, resuming the same conversation and the same active session.
+   `Ctrl-C` detaching without killing the core, and a reconnect within the grace period
+   resuming the same conversation and the same active session.
 4. A reminder scheduled to fire with no client attached has been observed being recorded and
    then surfacing on the next connect.
-5. No unbounded `conj` remains on any runtime-state collection, and a restarted
-   core behaves as Group 1 decided without losing the session that was open.
-6. The open decisions from Group 1 — `:conversation` wire growth policy, `dev/` placement,
-   whether last-client-detach closes the active session, what `/load` and `/save` mean with
-   two clients attached, and the four Phase 10 raised — are recorded in `requirements.md` with their rationale, not
-   left implicit in code.
+5. No unbounded `conj` remains on any runtime-state collection except `:conversation`, which
+   its session bounds, and notifications and scheduled tasks, which must not be dropped
+   silently; and a restarted core starts empty without losing the session that was
+   open.
+6. The decisions settled in Group 1 are recorded in `requirements.md` with their rationale, and
+   the code matches them.
 7. Phase 10 (Session Management) is merged. This phase assumes session-scoped extraction and
    per-session event logs, and builds the multi-client half of `/load` on top of them.
 8. Phase 11's roadmap checkboxes are updated to `[x]`, and any audit item that turned up

@@ -8,6 +8,34 @@
 ;; State shape changes are contained here, symmetric to pa.state.queries.
 ;; ---------------------------------------------------------------------------
 
+;; The core runs for weeks, so a collection that only ever grows is a leak.
+;; Everything appended to in ordinary use is capped, except :conversation: the
+;; prompt is built from it, and it ends with its session.
+(def recent-events-limit 500)
+(def ^:private tool-results-limit 100)
+(def ^:private memories-limit 100)
+;; As many as pa.storage.history loads at startup.
+(def ^:private history-limit 50)
+
+(defn append-capped
+  "Append x to the vector coll, keeping only the last limit items."
+  [coll limit x]
+  (let [coll'  (conj (or coll []) x)
+        excess (- (count coll') limit)]
+    (if (pos? excess)
+      ;; Copied, because a subvec keeps everything it was cut from reachable.
+      (into [] (subvec coll' excess))
+      coll')))
+
+(defn record-event
+  "Add an event to the bounded tail kept for looking at recent activity.
+
+  The tail is not a full history, so replaying it rebuilds only what those events
+  did. To replay a whole session, read its log:
+  (pa.runtime.replay/replay-from-disk path)."
+  [db event]
+  (update db :events/recent append-capped recent-events-limit event))
+
 (defn set-identity [db identity]
   (assoc db :identity identity))
 
@@ -105,13 +133,13 @@
   (update db :tasks dissoc id))
 
 (defn add-memory [db record]
-  (update db :memories (fnil conj []) record))
+  (update db :memories append-capped memories-limit record))
 
 (defn add-tool-result [db result]
-  (update db :tool/results (fnil conj []) result))
+  (update db :tool/results append-capped tool-results-limit result))
 
 (defn append-history [db entry]
-  (update db :ui/history (fnil conj []) entry))
+  (update db :ui/history append-capped history-limit entry))
 
 (defn add-notification [db notification]
   (update db :ui/notifications (fnil conj []) notification))

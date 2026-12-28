@@ -110,13 +110,25 @@
 (deftest advance-task-increments-fire-at
   (testing "advance-task! adds :task/interval-ms to :task/fire-at"
     (let [task    (tasks/make-task {:type :scheduler/periodic-reflection :fire-at 1000 :interval-ms 86400000})
-          updated (tasks/advance-task! *tmp-root* task)]
+          updated (tasks/advance-task! *tmp-root* task 1000)]
       (is (= (+ 1000 86400000) (:task/fire-at updated))))))
+
+(deftest advance-task-skips-missed-intervals
+  (let [task    (tasks/make-task {:type :scheduler/periodic-reflection :fire-at 1000 :interval-ms 100})
+        next-at #(:task/fire-at (tasks/advance-task! *tmp-root* task %))]
+    (is (= 1100 (next-at 1000)))
+    (is (= 1100 (next-at 1099)))
+    (is (= 1200 (next-at 1100)) "strictly after now, or it would fire again at once")
+    (is (= 4100 (next-at 4050)) "thirty intervals late, still in phase")))
+
+(deftest advance-task-tolerates-a-zero-interval
+  (let [task (tasks/make-task {:type :scheduler/periodic-reflection :fire-at 1000 :interval-ms 0})]
+    (is (= 5001 (:task/fire-at (tasks/advance-task! *tmp-root* task 5000))))))
 
 (deftest advance-task-persists-on-disk
   (testing "advance-task! rewrites the EDN file with updated fire-at"
     (let [task (tasks/make-task {:type :scheduler/periodic-reflection :fire-at 1000 :interval-ms 3600000})]
       (tasks/write-task! *tmp-root* task)
-      (tasks/advance-task! *tmp-root* task)
+      (tasks/advance-task! *tmp-root* task 1000)
       (let [reloaded (first (tasks/load-tasks *tmp-root*))]
         (is (= (+ 1000 3600000) (:task/fire-at reloaded)))))))

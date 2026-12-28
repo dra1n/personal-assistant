@@ -48,11 +48,10 @@
                                  (.toEpochMilli entered)))
                    event-type (get-in ctx [:event :event/type])]
                (log/debug "event processed" {:event/type event-type :elapsed-ms elapsed})
-               (swap! db/trace-log conj
-                      {:trace/event-type event-type
-                       :trace/entered-at entered
-                       :trace/exited-at  exited
-                       :trace/elapsed-ms elapsed})
+               (db/trace! {:trace/event-type event-type
+                           :trace/entered-at entered
+                           :trace/exited-at  exited
+                           :trace/elapsed-ms elapsed})
                ctx))})
 
 ;; ---------------------------------------------------------------------------
@@ -128,10 +127,9 @@
   {:before nil
    :after  (fn [ctx]
              (when-let [effects (:effects ctx)]
-               (swap! db/trace-log conj
-                      {:trace/effects        (keys effects)
-                       :trace/event-type     (get-in ctx [:event :event/type])
-                       :trace/timestamp      (Instant/now)}))
+               (db/trace! {:trace/effects    (keys effects)
+                          :trace/event-type (get-in ctx [:event :event/type])
+                          :trace/timestamp  (Instant/now)}))
              ctx)})
 
 ;; ---------------------------------------------------------------------------

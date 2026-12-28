@@ -4,7 +4,9 @@
             [pa.runtime.dispatcher]
             [pa.runtime.executor :as executor]
             [pa.runtime.registry :as registry]
-            [pa.state.db :as db]))
+            [pa.state.db :as db]
+            [pa.state.transitions :as tr]
+            [pa.storage.history :as history]))
 
 ;; ---------------------------------------------------------------------------
 ;; Fixtures
@@ -81,3 +83,34 @@
         (Thread/sleep 50)
         (is (= 1 (count (:events/recent @db/db))))
         (finally (ig/halt-key! :pa.runtime/dispatcher d))))))
+
+;; ---------------------------------------------------------------------------
+;; Bounded growth
+;; ---------------------------------------------------------------------------
+
+(deftest append-capped-keeps-the-tail
+  (is (= [1] (tr/append-capped nil 3 1)))
+  (is (= [1 2 3] (tr/append-capped [1 2] 3 3)))
+  (is (= [2 3 4] (tr/append-capped [1 2 3] 3 4)))
+  (is (not (instance? clojure.lang.APersistentVector$SubVector
+                      (tr/append-capped [1 2 3] 3 4)))
+      "a subvec would keep the dropped items in memory"))
+
+(deftest events-recent-is-bounded
+  (let [db (reduce tr/record-event db/initial-db (range 2000))]
+    (is (= (range (- 2000 tr/recent-events-limit) 2000) (:events/recent db)))))
+
+(deftest trace-log-is-bounded
+  (dotimes [n (+ db/trace-limit 200)]
+    (executor/execute-effect :trace {:n n} {}))
+  (is (= db/trace-limit (count @db/trace-log)))
+  (is (= (+ db/trace-limit 199) (:n (peek @db/trace-log)))))
+
+(deftest other-collections-are-bounded
+  (let [grow #(reduce % db/initial-db (range 1000))]
+    (is (= 100 (count (:tool/results (grow tr/add-tool-result)))))
+    (is (= 100 (count (:memories (grow tr/add-memory)))))
+    (is (= history/history-limit (count (:ui/history (grow tr/append-history))))
+        "as many as a restart would load")
+    (is (= 1000 (count (:conversation (grow tr/add-conversation-entry))))
+        "the prompt is built from it, so it is never trimmed")))

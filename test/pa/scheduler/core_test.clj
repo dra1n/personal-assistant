@@ -49,13 +49,15 @@
 
 (defn- make-dispatcher
   "Mock dispatcher that collects dispatched events. Also processes :tasks/loaded
-  so that db/db is populated for the ticker's due-tasks query."
+  and :task/advanced so that db/db answers the ticker's due-tasks query."
   []
   (let [dispatched (atom [])]
     {:dispatch! (fn [event]
                   (swap! dispatched conj event)
-                  (when (= :tasks/loaded (:event/type event))
-                    (swap! db/db tr/load-scheduled-tasks (:tasks event))))
+                  (case (:event/type event)
+                    :tasks/loaded  (swap! db/db tr/load-scheduled-tasks (:tasks event))
+                    :task/advanced (swap! db/db tr/replace-scheduled-task (:task event))
+                    nil))
      :dispatched dispatched}))
 
 (defn- start! [root dispatched & {:keys [tick-ch-fn]}]
@@ -132,3 +134,38 @@
         "task removed from tasks/scheduled/")
     (is (.exists (io/file *root* "tasks/completed" (str (:task/id task) ".edn")))
         "task present in tasks/completed/")))
+
+;; ---------------------------------------------------------------------------
+;; Long-running behavior
+;; ---------------------------------------------------------------------------
+
+(defn- fired [d type]
+  (count (filter #(= type (:event/type %)) @(:dispatched d))))
+
+(deftest a-long-overdue-repeating-task-fires-once
+  (let [day     86400000
+        task    (tasks/make-task {:type        :scheduler/periodic-reflection
+                                  :fire-at     (- (System/currentTimeMillis) (* 30 day))
+                                  :interval-ms day})
+        _       (tasks/write-task! *root* task)
+        tick-ch (async/chan)
+        d       (make-dispatcher)
+        s       (start! *root* d :tick-ch-fn (constantly tick-ch))]
+    ;; Unbuffered: each put returns once the ticker is back for another tick, so
+    ;; the last one proves the ones before it were handled.
+    (dotimes [_ 4] (async/>!! tick-ch :tick))
+    (ig/halt-key! :pa/scheduler s)
+    (is (= 1 (fired d :scheduler/periodic-reflection)))))
+
+(deftest a-failing-task-does-not-stop-the-ticker
+  (let [tick-ch (async/chan)
+        d       (make-dispatcher)
+        s       (start! *root* d :tick-ch-fn (constantly tick-ch))
+        bad     (assoc (past-task :reminder/due {:text "bad"}) :task/interval-ms "not a number")
+        good    (past-task :reminder/due {:text "good"})]
+    (swap! db/db tr/load-scheduled-tasks [bad good])
+    (async/>!! tick-ch :tick)
+    (is (true? (async/alt!! [[tick-ch :tick]] true (async/timeout 2000) false))
+        "still ticking")
+    (ig/halt-key! :pa/scheduler s)
+    (is (some #(= "good" (get-in % [:task/payload :text])) @(:dispatched d)))))

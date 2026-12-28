@@ -1,4 +1,5 @@
-(ns pa.state.db)
+(ns pa.state.db
+  (:require [pa.state.transitions :as tr]))
 
 ;; ---------------------------------------------------------------------------
 ;; Runtime state atom
@@ -50,7 +51,13 @@
   @db)
 
 ;; ---------------------------------------------------------------------------
-;; Append-only trace log. Each entry is a map written by the :trace effect.
+;; Trace log: the most recent entries written by the :trace effect and the
+;; tracing interceptors. Every event writes two or three.
 ;; ---------------------------------------------------------------------------
 
+(def trace-limit 1000)
+
 (def trace-log (atom []))
+
+(defn trace! [entry]
+  (swap! trace-log tr/append-capped trace-limit entry))

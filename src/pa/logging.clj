@@ -2,7 +2,8 @@
   (:require [clojure.java.io :as io]
             [integrant.core :as ig]
             [pa.storage.fs :as fs]
-            [taoensso.timbre :as log]))
+            [taoensso.timbre :as log]
+            [taoensso.timbre.appenders.community.rotor :as rotor]))
 
 (defonce ^{:doc "When false, the stdout (:println) appender is silenced. The
   terminal UI and the app entrypoint set this false so logs don't corrupt the
@@ -19,6 +20,13 @@
   (let [f (io/file (fs/pa-home) "logs" "pa.log")]
     (io/make-parents f)
     (str f)))
+
+;; A process that runs for weeks would otherwise write one endless file. Full
+;; files become pa.log.001 (newest) to pa.log.005.
+(defn file-appender [path max-bytes]
+  (rotor/rotor-appender {:path path :max-size max-bytes :backlog 5}))
+
+(def ^:private max-log-bytes (* 10 1024 1024))
 
 (defn set-console!
   "Enable or disable the stdout log appender immediately, and record the choice
@@ -40,7 +48,7 @@
   []
   (log/merge-config!
    {:min-level :debug
-    :appenders {:file    (log/spit-appender {:fname (log-file)})
+    :appenders {:file    (file-appender (log-file) max-log-bytes)
                 :println (assoc (log/println-appender {:stream :auto})
                                 :enabled? @console?)}}))
 

@@ -1,7 +1,8 @@
 (ns pa.session.recovery
   "Crash recovery: at startup, every `.live-*` directory is a session that was
   never closed. Its content is all there; what is missing is its name and the
-  memories that closing it would have extracted.
+  memories that closing it would have extracted. A saved session that was
+  continued and never closed again has its name, and lacks only the memories.
 
   Recovery is the closing path, not a second implementation of it. This namespace
   finds the orphans and rebuilds what closing cannot read for itself — the
@@ -32,9 +33,31 @@
   (filterv #(>= (- now (session/last-modified %)) recency-guard-ms)
            (session/provisional-dirs root)))
 
+(defn- continued-since-close?
+  "Does this saved session's log hold events from after it was last closed? The
+  file's modification time settles most sessions without reading the log. A
+  sidecar with no :session/extracted-turns predates the marker, and counts as
+  fully extracted, as it does for /load."
+  [dir]
+  (let [{:session/keys [ended-at extracted-turns]} (session/read-metadata dir)
+        closed-at (if ended-at (inst-ms ended-at) 0)]
+    (boolean
+     (and extracted-turns
+          (> (session/last-modified dir) closed-at)
+          (when-let [at (:event/timestamp (peek (events/load-events (session/events-path dir))))]
+            (> (inst-ms at) closed-at))))))
+
+(defn unclosed-saved-dirs
+  "Saved session directories that were continued and never closed again, and that
+  nothing has written to recently, oldest first. now is epoch milliseconds."
+  [root now]
+  (filterv #(and (>= (- now (session/last-modified %)) recency-guard-ms)
+                 (continued-since-close? %))
+           (session/saved-dirs root)))
+
 (defn orphan-event
   "The :session/orphaned event for a directory. The sidecar's message count
-  dates from when the session was created, so it is recomputed from the log, and
+  dates from when the session was last saved, so it is recomputed from the log, and
   the session ended when its last event was recorded."
   [dir done]
   (let [log (events/load-events (session/events-path dir))]
@@ -45,8 +68,8 @@
      :done       done}))
 
 (defn recover!
-  "Promote each directory in turn, waiting for one to finish before starting the
-  next. One that fails stays provisional, for the next startup to retry, and
+  "Close each session in turn, waiting for one to finish before starting the
+  next. One that fails stays unclosed, for the next startup to retry, and
   does not stop the others."
   [dirs dispatch!]
   (doseq [dir dirs]
@@ -62,11 +85,13 @@
 ;; The scan runs during init, the promotion in the background: it makes LLM calls
 ;; for each session, and startup should not wait on them.
 (defmethod ig/init-key :pa.session/recovery [_ {:keys [events dispatcher]}]
-  (let [dirs (orphaned-dirs (:root events) (System/currentTimeMillis))]
+  (let [now  (System/currentTimeMillis)
+        dirs (into (orphaned-dirs (:root events) now)
+                   (unclosed-saved-dirs (:root events) now))]
     ;; Fill /load's picker with what is already saved; each promotion refreshes it.
     ((:dispatch! dispatcher) {:event/type :session/list-requested})
     (when (seq dirs)
-      (log/info "recovering unsaved sessions" {:count (count dirs)}))
+      (log/info "recovering unclosed sessions" {:count (count dirs)}))
     {:worker (future (recover! dirs (:dispatch! dispatcher)))}))
 
 (defmethod ig/halt-key! :pa.session/recovery [_ {:keys [worker]}]

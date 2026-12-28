@@ -5,6 +5,7 @@
             [pa.runtime.events :as events]
             [pa.runtime.interceptors :as interceptors]
             [pa.state.db :as db]
+            [pa.state.transitions :as tr]
             [taoensso.timbre :as log]))
 
 ;; ---------------------------------------------------------------------------
@@ -20,7 +21,7 @@
 
 (defn- process-event! [event system-context]
   ;; Permitted mutation site 2: accumulate event into :events/recent before handler runs.
-  (swap! db/db update :events/recent conj event)
+  (swap! db/db tr/record-event event)
   ;; A handler or effect that throws must not kill the consumer go-loop — if it
   ;; did, every later event (including :extraction/done, which delivers the
   ;; halt promise) would go unprocessed and shutdown would hang on its timeout.

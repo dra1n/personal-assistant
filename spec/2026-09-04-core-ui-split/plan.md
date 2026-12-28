@@ -7,9 +7,7 @@ folds in its own tests; a group is done only when it is tested.
 ## Before starting
 
 Phase 10 is merged and this spec has been checked against its code; read "Findings from the
-Phase 10 code" in `requirements.md` first. Nothing here is implemented yet. Group 1 opens with
-decisions that are the user's to make: go through "Open decisions" together before writing
-code. The architecture rules in the root `CLAUDE.md` apply throughout.
+Phase 10 code" and "Decisions settled in Group 1" in `requirements.md` first. The architecture rules in the root `CLAUDE.md` apply throughout.
 
 ## Task groups
 
@@ -19,36 +17,48 @@ Settles the open questions before code depends on them, and fixes the unbounded-
 the daemon creates. None of this is protocol work — it is the category of bug that is cheaper
 to sweep before the split than to debug through a socket afterwards.
 
-- [ ] Settle and record in `requirements.md`: the `:conversation` wire growth policy (window
-      via an op vs. full sends until measured), where `dev/` lands after the module split,
-      whether last-client-detach closes the active session or leaves it open for the next
-      client, and what `/load` and `/save` mean with two clients attached — Phase 10 builds
-      both single-client, and a second viewer is where they stop being local actions
-- [ ] Settle and record the decisions Phase 10 raised: what a restarted core shows, whether
-      `:session/extract` is still an op, what `ui-tui` may depend on in core, and how a saved
-      session continued before a crash gets extracted
-- [ ] Cap `:events/recent` at a bounded tail (~500) in `pa.runtime.dispatcher/process-event!`
+- [x] Settle the open decisions, and record them in `requirements.md`
+- [x] Cap `:events/recent` at a bounded tail (~500) in `pa.runtime.dispatcher/process-event!`
       — every event is conj'd forever today, carrying full payloads (LLM responses, tool
       results) because handlers pass the whole event to `:event/store`
-- [ ] Document the replay tradeoff at the cap site: in-memory `replay` over `:events/recent`
+- [x] Document the replay tradeoff at the cap site: in-memory `replay` over `:events/recent`
       currently spans the whole session; capped, a full replay goes to disk instead, which is
       already supported — `(replay initial-db (storage.events/load-events path))` does the
       same job against `events.edn`, the durable copy `:events/recent` duplicates
-- [ ] Cap `pa.state.db/trace-log` — the identical unbounded-`conj` shape, written by the
+- [x] Cap `pa.state.db/trace-log` — the identical unbounded-`conj` shape, written by the
       tracing and effect-tracing interceptors on every single event
-- [ ] Implement the restart decision. No session is ever active at startup (a clean stop and
-      crash recovery both close it), so starting empty needs no code, only a test; reopening
-      the last one goes through the same path as `/load`
-- [ ] Bound `:conversation` in memory — the durable copy on disk makes dropping the head safe
-      for extraction and naming, but the prompt is built from it, so the bound also decides how
-      much the model remembers. Distinct from the wire-size question above
-- [ ] Make an overdue repeating task fire once and move to its next future time, instead of
+- [x] Cap `:tool/results`, `:memories` and `:ui/history` the same way. `:conversation` stays
+      whole: its session bounds it
+- [x] Restart: starting empty is what the code already does; assert it, and that the last
+      session loads back in full
+- [x] Recovery also closes saved sessions continued before a crash (decision 12)
+- [x] Make an overdue repeating task fire once and move to its next future time, instead of
       firing once per missed interval (audit finding)
-- [ ] Finish the scheduler audit: the 24h/7d heartbeat cadence (`pa.scheduler.heartbeat`) as
+- [x] Finish the scheduler audit: the 24h/7d heartbeat cadence (`pa.scheduler.heartbeat`) as
       long-running behavior rather than startup behavior
-- [ ] Rotate the log file — `pa.logging`'s appender never does (audit finding)
-- [ ] Tests: `:events/recent` and `trace-log` stay bounded across N events; a long-overdue
+- [x] Rotate the log file — `pa.logging`'s appender never does (audit finding)
+- [x] Tests: `:events/recent` and `trace-log` stay bounded across N events; a long-overdue
       repeating task fires once; a restart behaves as decided
+
+### Group 1b — Module skeleton
+
+Moves the split forward from Group 7, so that everything after it is written on the right side
+of the boundary. Behavior does not change.
+
+- [ ] Restructure into `protocol/`, `core/`, `ui-tui/` and `app-tui/` with `tools.deps`
+      `:local/root`, which keeps Calva, clj-kondo and LSP working unchanged. `protocol` depends
+      on no other module; `core` on `protocol`; `ui-tui` on `protocol` and, until Group 7, on
+      `core`; `app-tui` on all three
+- [ ] Remove `de.timokramer/charm.clj` from `core/deps.edn`; `pa.system` stops requiring
+      `pa.ui.core`. Core compiles and its full suite passes without it from here on
+- [ ] Move `pa.state.queries` and the pure part of `pa.commands.parse` to `protocol/` as
+      `.cljc`. Parsing takes the known command names as an argument instead of reading the
+      registry
+- [ ] Split `resources/system.edn` into a core fragment plus a per-app overlay that adds the UI
+      components, via aero `#include` or a merge in `pa.config/system-config`
+- [ ] `dev/` moves to `app-tui` and keeps handing the REPL the combined graph
+- [ ] `runner.clj` auto-discovers tests in every module, and one command runs them all
+- [ ] Update `bin/ada`, `CLAUDE.md` and the README for the new layout
 
 ### Group 2 — Runtime state shape & fan-out
 
@@ -68,9 +78,6 @@ global JVM state that only ever supported one consumer.
       `pa.state.transitions/{set,append}-history`, `pa.runtime.handlers`' duplicate check, and
       `pa.ui.app` recall — matching the vocabulary the entries (`:history/text`) and effect
       (`:history/append`) already use
-- [ ] Remove `:app/quit-ready?` from the broadcast db; it becomes the reply to a
-      `:session/extract` op (Group 3), if Group 1 keeps that op. Replace the dispatcher's
-      `halt-key!` check that relies on it, or shutdown extracts twice
 - [ ] Add a monotonic `:db/rev` counter incremented in the `:db` effect
       (`pa.runtime.executor`)
 - [ ] Include Phase 10's `:session/current` in the projection, and push a state update on
@@ -79,7 +86,9 @@ global JVM state that only ever supported one consumer.
 - [ ] Implement `project-for-client` as a list of the keys clients get, not of the ones they
       do not: `:app/exits-waiting` can hold promises, which cannot be encoded, and
       `:events/recent`, `:tool/results` and `:sessions/closing` are of no use to a UI. Include
-      `:sessions/saved`, which the `/load` picker reads. Snapshots
+      `:sessions/saved`, which the `/load` picker reads, and `:turn/in-flight?`, which opens the
+      live preview in every client. Cut tool output to a preview and drop attachment contents
+      (decision 6). Snapshots
       are cheap in-process thanks to structural sharing; over a socket every unread key is
       re-serialized on every transition, and projection is where that cost is paid once
 - [ ] Replace the `tap>` state broadcast with an `async/mult` owned by a core component
@@ -110,28 +119,23 @@ end before a socket exists.
       `:command/*`: commands produce events of many types, and the core now makes them.
       `:app/quit-requested` is excluded — it means "end this process",
       which is no longer a thing a client gets to say
-- [ ] Op `:session/hello` — returns identity, settings, command list, active LLM model name,
+- [ ] Op `:client/hello` — returns the protocol version, identity, settings, command list, active LLM model name,
       and the current projected snapshot + `:db/rev`
-- [ ] Ops `:commands/list`, `:history/page`, `:mcp/resources`. `:commands/list` returns data
-      only: no `:->event` functions, but the `:arg-spec` the selector's hints need
+- [ ] Op `:client/bye` — a client is quitting, as opposed to losing its connection
+- [ ] Ops `:commands/list` and `:mcp/resources`, each also pushed when it changes.
+      `:commands/list` returns data only: no `:->event`, and an `:arg-spec` without
+      `:current-fn` and `:options-fn`
 - [ ] Encode `Instant`, which transit does not handle by default, and settle on one date type;
       dates read back from `session.edn` are `java.util.Date`
 - [ ] Serve off core components what the TUI reads directly today: `pa.ui.core`'s init pulls
       `(mcp/all-resources mcp)` for @-mention completion and `(:model llm)` for the header, so
       `:pa.ui/terminal`'s `:mcp` and `:llm` refs both go. The model name rides on
-      `:session/hello`; the resource list gets its own op *and* a push, because MCP servers
+      `:client/hello`; the resource list gets its own op *and* a push, because MCP servers
       reconnect and restart mid-session and a one-shot hello payload would quietly go stale
-- [ ] Op `:session/extract`, if Group 1 keeps it — replaces both of today's triggers: ctrl+c dispatching
-      `:app/quit-requested` (whose handler runs `:extraction/run` with `:quit? true` and flips
-      `:app/quit-ready?`) and `ig/halt-key!` on the dispatcher falling back to a `:done`
-      promise with a silent 120s block. Neither survives the split: the flag broadcasts to
-      every client and the promise does not cross a socket
-- [ ] Keep the extraction double-run guard core-side so concurrent asks stay idempotent, and
-      give a timeout an observable `:op/status` a client can actually render
 - [ ] Move slash-command parsing server-side: clients send raw text, the core runs
       `pa.commands.parse` + `pa.commands.registry` and answers with an event.
       `pa.ui.app`'s `command-event` call and its hand-built `:command/rejected` go away
-- [ ] Reconnect and resync: a client presents its last `:db/rev` on `:session/hello`; the core
+- [ ] Reconnect and resync: a client presents its last `:db/rev` on `:client/hello`; the core
       replies with a full projected snapshot. Streams are explicitly lossy across a reconnect
 - [ ] Document the optimistic-echo rule in the protocol namespace: a client's own
       `:user/message` comes back in the broadcast snapshot, so clients either don't render
@@ -159,11 +163,9 @@ end before a socket exists.
       pidfile alongside it
 - [ ] Delete the five-minute guard in `pa.session.recovery` once the lock holds. Under launchd
       it would skip exactly the session that just crashed, until the restart after next
-- [ ] Verify SQLite WAL (enabled in Phase 6) and the `events.edn` write lock
-      (`pa.storage.events` locks in-process only) hold with a REPL and the daemon both live —
-      the two-process case Phase 6 anticipated but never exercised. Phase 10's per-session
-      logs narrow the collision to "both processes have the same session active", which makes
-      it rarer and easier to miss
+- [ ] Verify that a second process on the same `PA_HOME`, a REPL included, is refused by the
+      lock. `pa.storage.events` locks in-process only, so two live cores on one home are
+      prevented rather than supported (decision 11)
 - [ ] Tests: two fake connections both receive the snapshot for a `:user/message` dispatched
       by one of them; a connection that never drains drops its own frames while others keep
       receiving; `:notification/dismiss` from one connection clears it from the other's next
@@ -176,18 +178,18 @@ The one place the daemon changes user-visible semantics rather than plumbing.
 - [ ] `/quit` and `Ctrl-C` in a client mean *detach*: the connection closes and the core keeps
       running. Shutdown is `ada stop` (or `launchctl`) only. `/quit` does not exist yet; add it
       in the client
-- [ ] Implement the Group 1 decision on last-client-detach: if it closes the active session,
-      close it after a grace period that a reconnect within a few minutes cancels, through the
-      same path as `/new` (`:session/left`), and force it on `ada stop`
+- [ ] The last client leaving closes the active session, through the same path as `/new`
+      (`:session/left`): at once after `:client/bye`, after 10 minutes when the connection was
+      lost, unless a client connects first. A turn in flight holds the close until it ends.
+      `ada stop` closes at once
 - [ ] A core that is never connected to needs no path of its own: recovery closes a crashed
       session without a client, and nothing scheduled writes to `:conversation`. Assert it
 - [ ] No idle shutdown, ever: assert the core survives the last detach
 - [ ] Tests: a client disconnect leaves the dispatcher and scheduler running; a reconnect
       inside the grace period cancels the pending close; a scheduler-raised notification
-      survives having no clients; if `:session/extract` is kept, two clients issuing it
-      concurrently run it once and both get a reply; one client detaching or extracting leaves
-      every other client's session untouched (the `:app/quit-ready?` regression, asserted
-      directly)
+      survives having no clients; quitting the last client closes the session at once, but not
+      mid-turn; one client detaching leaves every other client's session untouched (the
+      `:app/quit-ready?` regression, asserted directly)
 
 ### Group 6 — Process launch & lifecycle
 
@@ -197,9 +199,9 @@ The one place the daemon changes user-visible semantics rather than plumbing.
 - [ ] `ada` with no subcommand keeps meaning "attach the TUI", autostarting a core if none is
       running, so today's single-command UX survives the split
 - [ ] Sibling subcommands for what autostart cannot cover: `ada status`, `ada stop`, `ada logs`
-- [ ] Discovery via `<PA_HOME>/daemon.edn` — `{:pid :port :started-at :version}`, written at
+- [ ] Discovery via `<PA_HOME>/daemon.edn` — `{:pid :port :started-at :protocol-version}`, written at
       startup and removed on clean halt. The client checks pid liveness before trusting it (a
-      `kill -9` leaves the file behind) and aborts on a version mismatch with an actionable
+      `kill -9` leaves the file behind) and aborts on a protocol version mismatch with an actionable
       message rather than a transit decode error
 - [ ] One connect function covering both paths: `daemon.edn` as the local fallback, and an
       explicit host/port/secret from config for non-co-located clients, which cannot read the
@@ -207,7 +209,7 @@ The one place the daemon changes user-visible semantics rather than plumbing.
 - [ ] Make the autostart race safe: an atomic `CREATE_NEW` / `FileLock` single-instance lock,
       with the loser waiting for the winner's `daemon.edn` rather than failing
 - [ ] Spawn detached, redirect to `<PA_HOME>/logs/daemon.log`, poll for a successful
-      `:session/hello` on a bounded budget, and on timeout print the tail of that log —
+      `:client/hello` on a bounded budget, and on timeout print the tail of that log —
       "connection refused" after a silently crashed core is a miserable first run
 - [ ] `ada install-agent`: a launchd LaunchAgent (`RunAtLoad` + `KeepAlive`) invoking
       `ada daemon`, logging to `<PA_HOME>/logs/daemon.log`. Set `ExitTimeOut` above the 120 s
@@ -223,16 +225,11 @@ The one place the daemon changes user-visible semantics rather than plumbing.
       a fresh core and overwrites it; two clients starting concurrently end up attached to one
       core, and the loser waits rather than erroring
 
-### Group 7 — Module split & TUI as client
+### Group 7 — TUI as client
 
-Last, because it is the step that proves everything above: the boundary check only means
-something once core and UI are separately resolvable.
+Last, because converting the TUI against a protocol that is still moving means converting it
+twice.
 
-- [ ] Restructure into `core/`, `ui-tui/`, and `app-tui/` with `tools.deps` `:local/root` —
-      the low-ceremony option that keeps Calva, clj-kondo, and LSP working unchanged
-- [ ] Split `resources/system.edn` into a core fragment plus a per-app overlay that adds the UI
-      components, via aero `#include` or a merge in `pa.config/system-config`
-- [ ] Keep `runner.clj`'s test auto-discovery working across modules
 - [ ] Convert the TUI to a protocol client: `pa.ui.subscribe`'s three `charm/cmd` watchers park
       on socket-fed channels instead of in-process ones, and `dispatch!` becomes a send. The
       charm `update-model` message types (`:runtime/db-updated`, `:llm/delta`,
@@ -240,16 +237,16 @@ something once core and UI are separately resolvable.
       in the right place
 - [ ] Keep an in-process mode for development: the same client code against direct channels, no
       socket. The REPL workflow must not require a running daemon
-- [ ] Place `dev/` per the Group 1 decision — either it belongs to `app-tui` and keeps handing
-      the REPL the fused graph, or it splits so `core` carries its own daemon-only prep
-- [ ] Remove `de.timokramer/charm.clj` from `core/deps.edn` and confirm core compiles and its
-      full suite passes without it
-- [ ] Update `CLAUDE.md` and any developer docs for the new module layout and `ada` subcommands
+- [ ] The in-process mode takes the single-instance lock (decision 11), and reports a running
+      daemon instead of starting beside it
+- [ ] Remove `core` from `ui-tui/deps.edn`, and `:app/quit-ready?` and `:app/quit-requested`
+      with it. The dispatcher's `halt-key!` then always extracts, once
+- [ ] Update `CLAUDE.md` and any developer docs for the `ada` subcommands
 
 ## Notes
 
 - **Sequencing is dependency-ordered, not preference-ordered.** Groups 1 and 2 must land before
-  Group 3: `:db/rev` and `project-for-client` are what `:session/hello` returns, and the
+  Group 3: `:db/rev` and `project-for-client` are what `:client/hello` returns, and the
   renames touch every test file that asserts on db shape — doing them after the protocol exists
   means renaming through a serialization layer.
 - **Group 3 is fully testable without Group 4.** `pa.protocol` depends on no transport by
@@ -258,13 +255,16 @@ something once core and UI are separately resolvable.
 - **Group 5 depends on Group 4's connection lifecycle** (last-client-detach needs connections
   to detach from) but not on Group 6 — `ada stop` closing the open session is wired in Group 6,
   while the grace period is Group 5.
-- **Group 7 is deliberately last.** The boundary check in Design decision 5 is only meaningful
-  once the modules are separate, and converting the TUI against a protocol that is still moving
-  means converting it twice.
+- **The split is in two halves.** Group 1b enforces the core's boundary from the start; Group 7
+  enforces the client's, by removing the TUI's temporary dependency on `core`.
 - **Watch the test suite through Group 2.** The renames touch `pa.ui.view`, `pa.ui.app`,
   `pa.scheduler.handlers`, and `pa.runtime.handlers` tests. Landing them as one mechanical
   commit keeps the diff reviewable and separates rename noise from behavior change.
-- **Two roadmap items were audits, and both found something** (overdue repeating tasks, log
-  rotation); see the findings in `requirements.md`. What is left of the scheduler audit is the
-  heartbeat cadence. If that turns up nothing, record the conclusion here rather than silently
-  checking the box — a future reader needs to know it was looked at.
+- **Two roadmap items were audits, and both found something.** Logging: the file never rotated.
+  Scheduler: overdue repeating tasks fired once per missed interval, and an exception in one
+  task (a full disk, say) ended the ticker for good. All three are fixed.
+- **The heartbeat cadence itself is sound for a long-running process**: due times are wall-clock
+  and stored on disk, so neither uptime nor sleep shifts them. What remains startup behavior is
+  reading `system/heartbeat.md`. A job added there is registered at the next start, and changing
+  the interval of a registered job, or removing it, has no effect until its file in
+  `tasks/scheduled/` is deleted. Left as it is; it matters more once restarts are rare.

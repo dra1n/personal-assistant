@@ -112,7 +112,7 @@
                       (fn [{:keys [db event]}]
                         (close-in-background db event)))
 
-;; A session left provisional by a process that never closed it, found at startup
+;; A session, saved or not, left by a process that never closed it, found at startup
 ;; by pa.session.recovery, which waits on :done before starting the next. It ended
 ;; when it was last used, not now.
 (registry/reg-handler :session/orphaned
