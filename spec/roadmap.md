@@ -2422,7 +2422,7 @@ client of `pa.protocol`: a client that is always connected would keep the sessio
 - [ ] Dismiss from the notification, and remove the notification when the reminder is dismissed in a
   client
 - [x] Open the assistant when the notification is clicked
-- [ ] Snooze from the notification, which schedules the reminder again
+- [x] Snooze from the notification, which schedules the reminder again
 - [ ] Check what the trial on 2026-12-28 left open: the buttons, permission after a rebuild, and
   running under launchd
 

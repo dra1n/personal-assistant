@@ -22,7 +22,8 @@ behaves as it did in Phase 11b.
 
 - [x] A reminder appears with no terminal open
 - [x] A click opens the assistant
-- [ ] Dismiss and both Snoozes do what they say
+- [x] Snooze takes the reminder away, and it comes back when it said
+- [ ] Dismiss does what it says
 - [x] Dismissing in a client removes the notification
 - [x] The app ends when the core is killed with `kill -9`
 - [x] Permission after a rebuild: kept, or asked for again, and written down
