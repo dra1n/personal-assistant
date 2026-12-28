@@ -26,7 +26,7 @@
 ### Group 4 — Installing, and the real thing
 
 - [x] `ada install-notifier`, also run by `ada install-agent`; works without Swift, with a message
-- [ ] A real run in a temporary `PA_HOME`, with the person clicking
+- [x] A real run in a temporary `PA_HOME`, with the person clicking
 - [x] Permission after a rebuild
 - [x] The real agent under launchd
 - [x] `README.md`, `CLAUDE.md`, `tech-stack.md`, roadmap, and this checklist

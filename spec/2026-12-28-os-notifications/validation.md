@@ -23,7 +23,7 @@ behaves as it did in Phase 11b.
 - [x] A reminder appears with no terminal open
 - [x] A click opens the assistant
 - [x] Snooze takes the reminder away, and it comes back when it said
-- [ ] Dismiss does what it says
+- [x] Dismiss does what it says
 - [x] Dismissing in a client removes the notification
 - [x] The app ends when the core is killed with `kill -9`
 - [x] Permission after a rebuild: kept, or asked for again, and written down
@@ -31,8 +31,8 @@ behaves as it did in Phase 11b.
 
 ### Integration
 
-- [ ] Reminders, heartbeat jobs and sessions work as before; the app does not keep a session open
-- [ ] CI is green on Linux and macOS
+- [x] Reminders, heartbeat jobs and sessions work as before; the app does not keep a session open
+- [x] CI is green on Linux and macOS
 
 ## Merge criteria
 

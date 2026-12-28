@@ -63,6 +63,8 @@ assistant.
 - Terminal runs a `.command` file by typing its path into a new shell. A shell that asks something as
   it starts, as Oh My Zsh does about updates, takes the first character for the answer, and the
   command fails. Seen in the real run.
+- Not seen: a fresh permission question answered while the installer waits. The first one went
+  unanswered, the way it waits was changed after that, and macOS asks only once.
 - The scheduler looks once a minute, so a snoozed reminder can be up to a minute late.
 - `tech-stack.md` has no Swift. It is needed because macOS lets only an app with a bundle post
   notifications with buttons.

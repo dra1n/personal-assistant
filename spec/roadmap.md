@@ -2419,11 +2419,11 @@ client of `pa.protocol`: a client that is always connected would keep the sessio
 - [x] Add a daemon-only component that starts the app, starts it again if it ends, and does nothing
   where there is no app
 - [x] Post a notification when a reminder comes due, and not for those loaded at startup
-- [ ] Dismiss from the notification, and remove the notification when the reminder is dismissed in a
+- [x] Dismiss from the notification, and remove the notification when the reminder is dismissed in a
   client
 - [x] Open the assistant when the notification is clicked
 - [x] Snooze from the notification, which schedules the reminder again
-- [ ] Check what the trial on 2026-12-28 left open: the buttons, permission after a rebuild, and
+- [x] Check what the trial on 2026-12-28 left open: the buttons, permission after a rebuild, and
   running under launchd
 
 ---
