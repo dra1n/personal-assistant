@@ -36,7 +36,7 @@
                            :connect-timeout-ms #setting [:mcp :connect-timeout-ms]}
  :mcp/registry            {:logging #ig/ref :pa.logging/timbre
                            :policy  #ig/ref :tool.mcp/policy}
- :ui/deltas               {:logging #ig/ref :pa.logging/timbre}
+ :pa.runtime/streams      {:logging #ig/ref :pa.logging/timbre}
 
  :pa.runtime/dispatcher   {:logging  #ig/ref :pa.logging/timbre
                            :config   {:env :production}
@@ -49,7 +49,7 @@
                            :llm      #ig/ref :llm/provider
                            :policy   #ig/ref :tool.fs/policy
                            :mcp      #ig/ref :mcp/registry
-                           :deltas   #ig/ref :ui/deltas}
+                           :streams  #ig/ref :pa.runtime/streams}
 
  :pa.session/recovery     {:logging    #ig/ref :pa.logging/timbre
                            :events     #ig/ref :storage/events

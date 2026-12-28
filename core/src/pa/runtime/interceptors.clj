@@ -147,32 +147,37 @@
              ctx)})
 
 ;; ---------------------------------------------------------------------------
-;; DB tap interceptor
+;; Broadcast interceptor
 ;;
-;; Emits the post-transition db snapshot via tap> after all effects have
-;; executed. Sits at the front of the chain so its :after runs last.
-;; Skipped during replay (replay builds its own partial chain).
+;; Publishes the db to the core's subscribers once an event has changed it, and
+;; taps it for Portal. Sits at the front of the chain so its :after runs last,
+;; when all effects have executed. Skipped during replay (replay builds its own
+;; partial chain).
 ;; ---------------------------------------------------------------------------
 
-(def db-tap-interceptor
+(def broadcast-interceptor
   {:before nil
    :after  (fn [ctx]
-             (when (:effects ctx)
-               (tap> {:db/transition (db/current-db)}))
+             (when-let [effects (:effects ctx)]
+               (let [db       (db/current-db)
+                     publish! (get-in ctx [:system-context :runtime :publish-state!])]
+                 (when (and publish! (contains? effects :db))
+                   (publish! db))
+                 (tap> {:db/transition db})))
              ctx)})
 
 ;; ---------------------------------------------------------------------------
 ;; Standard chain
 ;;
-;; Order: db-tap → tracing → coeffect injection → handler → (after fns in reverse):
-;;   effect execution ← effect tracing ← effect validation ← (coeffect) ← tracing ← db-tap
+;; Order: broadcast → tracing → coeffect injection → handler → (after fns in reverse):
+;;   effect execution ← effect tracing ← effect validation ← (coeffect) ← tracing ← broadcast
 ;;
-;; db-tap is outermost so its :after fires last — after effects have executed
+;; broadcast is outermost so its :after fires last — after effects have executed
 ;; and state/db reflects the new value.
 ;; ---------------------------------------------------------------------------
 
 (def standard-chain
-  [db-tap-interceptor
+  [broadcast-interceptor
    tracing-interceptor
    coeffect-interceptor
    handler-interceptor

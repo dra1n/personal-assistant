@@ -52,7 +52,7 @@
 ;; --- :db ---------------------------------------------------------------
 
 (defmethod execute-effect :db [_ new-db _ctx]
-  (reset! db/db new-db))
+  (swap! db/db #(assoc new-db :db/rev (inc (:db/rev % 0)))))
 
 ;; --- :dispatch ---------------------------------------------------------
 
@@ -301,7 +301,7 @@
 ;;
 ;; params: a history entry map (pa.storage.history/make-entry output).
 ;; ctx must contain :append-history! fn supplied by :storage/history component.
-;; The in-memory :ui/history update is handled separately via the :db effect
+;; The in-memory :history/entries update is handled separately via the :db effect
 ;; in the handler; this effect is responsible for disk persistence only.
 
 (defmethod execute-effect :history/append [_ entry {:keys [append-history!]}]

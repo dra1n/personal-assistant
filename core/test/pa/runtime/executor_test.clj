@@ -37,7 +37,7 @@
   (testing ":db effect replaces runtime state with the new value"
     (let [new-db (assoc db/initial-db :conversation [{:role :user :text "hi"}])]
       (executor/execute-effect :db new-db (make-ctx))
-      (is (= new-db @db/db)))))
+      (is (= new-db (assoc @db/db :db/rev 0))))))
 
 (deftest db-effect-is-only-mutation-site
   (testing "db/db is only modified via :db effect in executor"
@@ -164,6 +164,6 @@
         :dispatch {:event/type :test/ping}
         :trace    {:msg "batch test"}}
        (make-ctx))
-      (is (= new-db @db/db))
+      (is (= new-db (assoc @db/db :db/rev 0)))
       (is (= 1 (count @dispatched)))
       (is (= 1 (count @db/trace-log))))))

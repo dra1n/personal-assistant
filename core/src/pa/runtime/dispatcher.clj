@@ -32,14 +32,10 @@
       (log/error t "event processing failed — event dropped"
                  {:event/type (:event/type event)}))))
 
-(defmethod ig/init-key :pa.runtime/dispatcher [_ {:keys [config settings events identity history memory indexer llm policy mcp deltas]}]
+(defmethod ig/init-key :pa.runtime/dispatcher [_ {:keys [config settings events identity history memory indexer llm policy mcp streams]}]
   (let [ch (async/chan 256)
         dispatch! (fn [event-map]
                     (async/put! ch (events/make-event event-map)))
-        ;; Non-blocking push of an LLM delta onto the UI side-channel. Deltas
-        ;; are best-effort live display; the authoritative full text is
-        ;; accumulated by the :llm/invoke effect, so dropping is harmless.
-        emit-delta! (fn [delta] (when deltas (async/offer! deltas delta)))
         system-context {:config  config
                         :runtime {:dispatch!          dispatch!
                                   :store-event!       (:append-event! events)
@@ -57,7 +53,8 @@
                                   :tool.fs/policy     policy
                                   :mcp/registry       mcp
                                   :http               (http/hato-client)
-                                  :emit-delta!        emit-delta!}}]
+                                  :emit-delta!        (:publish-delta! streams (constantly nil))
+                                  :publish-state!     (:publish-state! streams (constantly nil))}}]
     (async/go-loop []
       (when-let [event (async/<! ch)]
         (process-event! event system-context)

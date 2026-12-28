@@ -101,7 +101,7 @@
                                              (tr/add-conversation-entry {:role :user :content content})
                                              tr/begin-turn)
                               entry      (history/make-entry content)
-                              duplicate? (= content (:history/text (last (:ui/history db))))]
+                              duplicate? (= content (:history/text (last (:history/entries db))))]
                           (cond-> {:db          (if duplicate? db' (tr/append-history db' entry))
                                    :event/store event
                                    :trace       {:event/type :user/message}}

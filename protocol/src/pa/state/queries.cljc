@@ -100,7 +100,7 @@
 (defn notifications
   "Return the pending UI notifications vector."
   [db]
-  (:ui/notifications db))
+  (:notifications/pending db))
 
 (defn setting
   "Return the value of runtime setting k (from the :settings map), or nil if

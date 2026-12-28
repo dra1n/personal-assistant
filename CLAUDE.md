@@ -30,6 +30,8 @@ fragment (`app-tui/resources/app-tui.edn`).
 - **State changes only through the `:db` effect.** (The dispatcher's append to
   `:events/recent` is the one exception.) Change its shape in
   `pa.state.transitions` and read it through `pa.state.queries`.
+- **Clients see only what `pa.state.projection` lists.** A key a UI needs has to be
+  added there.
 - **Replay applies only `:db`.** Anything `:conversation` needs in order to be
   rebuilt must be in an event stored with `:event/store`.
 - **The dispatcher loop must not block.** Effects that call a model or the network

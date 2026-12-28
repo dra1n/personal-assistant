@@ -110,7 +110,12 @@
                    80 nil)]
       (is (str/includes? out "line 0") "the head is shown")
       (is (not (str/includes? out "line 19")) "the tail is elided")
-      (is (str/includes? out "more lines") "the elision count is shown"))))
+      (is (str/includes? out "more lines") "the elision count is shown")))
+  (testing "text the core left out is counted as the lines it would have filled"
+    (let [out (view/conversation-content
+               {:conversation [{:role :tool :content "one line" :content/omitted 805}]} 80 nil)]
+      (is (str/includes? out "one line"))
+      (is (str/includes? out "+11 more lines")))))
 
 (deftest tool-call-arguments-are-truncated
   (testing "long tool-call arguments are truncated to one line per call"
@@ -139,7 +144,7 @@
 (deftest notification-banner-renders-and-reserves-height
   (testing "pending notifications appear under the header with a dismiss hint"
     (let [db  {:conversation      []
-               :ui/notifications  [{:id "t1" :type :reminder :payload {:text "stretch your legs"}}]}
+               :notifications/pending  [{:id "t1" :type :reminder :payload {:text "stretch your legs"}}]}
           out (view/view {:width 60 :height 30 :db db :logs [] :logs-open? false
                           :focus :input :input "" :streaming "" :motd-fallback "tip"})]
       (is (str/includes? out "Reminder"))
@@ -153,7 +158,7 @@
   (testing "overflow beyond the row cap collapses into a +N more line"
     (let [notes (mapv #(hash-map :id (str "t" %) :type :reminder
                                  :payload {:text (str "reminder " %)}) (range 5))
-          model {:width 60 :height 30 :db {:conversation [] :ui/notifications notes}
+          model {:width 60 :height 30 :db {:conversation [] :notifications/pending notes}
                  :logs [] :logs-open? false :focus :input :input ""
                  :streaming "" :motd-fallback "tip"}
           out   (view/view model)]

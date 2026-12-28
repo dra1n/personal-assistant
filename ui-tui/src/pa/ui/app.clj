@@ -4,8 +4,9 @@
   into it only to pre-render content for the scrollable viewports.
 
   Charm model:
-    {:db           latest runtime state snapshot
-     :db-ch        core.async channel — owned by pa.ui.core
+    {:db           latest runtime state snapshot, as clients get it
+                   (pa.state.projection)
+     :db-ch        core.async channel of further snapshots
      :dispatch!    runtime dispatch fn — the UI's only way to push events in
      :ti           charm text-input component — the canonical input buffer
                    with cursor position and readline-style editing (←/→,
@@ -45,7 +46,6 @@
             [pa.commands.args :as args]
             [pa.commands.parse :as parse]
             [pa.commands.registry :as commands]
-            [pa.state.db :as db]
             [pa.state.queries :as queries]
             [pa.ui.input.state :as input]
             [pa.ui.selector.sources :as sources]
@@ -126,10 +126,10 @@
 
 (defn init
   "Return a charm init fn. Returns the initial model plus the startup commands."
-  [{:keys [db-ch watch-cmd dispatch! log-ch watch-log-cmd delta-ch watch-delta-cmd llm-model
+  [{:keys [db db-ch watch-cmd dispatch! log-ch watch-log-cmd delta-ch watch-delta-cmd llm-model
            resources]}]
   (fn []
-    [(-> {:db           (db/current-db)
+    [(-> {:db           db
           :llm-model    llm-model
           :db-ch        db-ch
           :dispatch!    dispatch!
@@ -433,7 +433,7 @@
     (msg/key-match? message :up)
     (if (= :input (:focus model))
       (let [nav     (select-keys model [:nav/index :nav/draft])
-            history (get-in model [:db :ui/history] [])
+            history (get-in model [:db :history/entries] [])
             [nav' text] (input/navigate-back nav history (:input model))]
         [(merge (set-input model text) nav') nil])
       [(scroll-focused model vp/scroll-up) nil])
@@ -441,7 +441,7 @@
     (msg/key-match? message :down)
     (if (= :input (:focus model))
       (let [nav     (select-keys model [:nav/index :nav/draft])
-            history (get-in model [:db :ui/history] [])
+            history (get-in model [:db :history/entries] [])
             [nav' text] (input/navigate-forward nav history)]
         [(merge (set-input model text) nav') nil])
       [(scroll-focused model vp/scroll-down) nil])

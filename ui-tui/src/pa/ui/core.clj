@@ -3,6 +3,8 @@
             [clojure.core.async :as async]
             [integrant.core :as ig]
             [pa.logging :as logging]
+            [pa.state.db :as db]
+            [pa.state.projection :as projection]
             [pa.tools.mcp :as mcp-tools]
             [pa.tools.mcp.registry :as mcp]
             [pa.ui.app :as app]
@@ -10,50 +12,50 @@
             [pa.ui.view :as view]
             [taoensso.timbre :as log]))
 
+(defn- client-view
+  "Runtime state as a client gets it, so that what the projection leaves out is
+  missed here first. :app/quit-ready? is not for clients; this one still shares a
+  process with the core and quits on it."
+  [db]
+  (cond-> (projection/project-for-client db)
+    (:app/quit-ready? db) (assoc :app/quit-ready? true)))
+
 ;; ---------------------------------------------------------------------------
 ;; Integrant component — assembles subscribe + app, manages lifecycle
 ;; ---------------------------------------------------------------------------
 
-(defmethod ig/init-key :pa.ui/terminal [_ {:keys [dispatcher deltas llm mcp]}]
-  (let [{:keys [db-ch tap-sink watch-cmd]}          (subscribe/make-subscription)
-        {:keys [log-ch log-appender watch-log-cmd]} (subscribe/make-log-subscription)
-        _                        (add-tap tap-sink)
-        ;; Route logs into the in-app panel; silence the stdout appender,
-        ;; which would otherwise scribble over the charm-rendered frame.
-        ;; set-console! also records the choice, so any later re-application
-        ;; of the timbre config honours it. (The file appender stays on.)
-        _                        (logging/set-console! false)
-        _                        (log/merge-config! {:appenders {:panel log-appender}})
-        {:keys [quit! result]}   (charm/run-async
-                                  {:init   (app/init {:resources       (mapv mcp-tools/resource-row
-                                                                          (mcp/all-resources mcp))
-                                                      :db-ch           db-ch
-                                                      :watch-cmd       watch-cmd
-                                                      :dispatch!       (:dispatch! dispatcher)
-                                                      :llm-model       (:model llm)
-                                                      :log-ch          log-ch
-                                                      :watch-log-cmd   watch-log-cmd
-                                                      :delta-ch        deltas
-                                                      :watch-delta-cmd (subscribe/watch-delta-cmd deltas)})
-                                   :update app/update-model
-                                   :view   view/view
-                                   :alt-screen  false
-                                   :hide-cursor false})]
+(defmethod ig/init-key :pa.ui/terminal [_ {:keys [dispatcher streams llm mcp]}]
+  (let [{:keys [state close!] log-ch :log delta-ch :delta} ((:subscribe! streams))
+        db-ch (async/pipe state (async/chan (async/sliding-buffer 1) (map client-view)))
+        ;; The terminal belongs to the UI from here on, and a log line on stdout
+        ;; would scribble over the frame. Logs are shown in the panel instead.
+        _     (logging/set-console! false)
+        {:keys [quit! result]}
+        (charm/run-async
+         {:init   (app/init {:db              (client-view (db/current-db))
+                             :resources       (mapv mcp-tools/resource-row
+                                                    (mcp/all-resources mcp))
+                             :db-ch           db-ch
+                             :watch-cmd       (subscribe/watch-db-cmd db-ch)
+                             :dispatch!       (:dispatch! dispatcher)
+                             :llm-model       (:model llm)
+                             :log-ch          log-ch
+                             :watch-log-cmd   (subscribe/watch-log-cmd log-ch)
+                             :delta-ch        delta-ch
+                             :watch-delta-cmd (subscribe/watch-delta-cmd delta-ch)})
+          :update app/update-model
+          :view   view/view
+          :alt-screen  false
+          :hide-cursor false})]
     (log/info "terminal UI initialized")
-    {:db-ch    db-ch
-     :tap-sink tap-sink
-     :watch-cmd watch-cmd
-     :log-ch   log-ch
-     :quit!    quit!
-     :result   result}))
+    {:close! close!
+     :quit!  quit!
+     :result result}))
 
-(defmethod ig/halt-key! :pa.ui/terminal [_ {:keys [quit! db-ch tap-sink log-ch]}]
-  (remove-tap tap-sink)
-  ;; Drop the panel appender and restore stdout logging (for REPL use).
-  (log/merge-config! {:appenders {:panel {:enabled? false}}})
+(defmethod ig/halt-key! :pa.ui/terminal [_ {:keys [quit! close!]}]
+  (close!)
+  ;; Restore stdout logging, for REPL use.
   (logging/set-console! true)
-  (async/close! db-ch)
-  (when log-ch (async/close! log-ch))
   (quit!)
   ;; Disable bracketed paste mode so the terminal is clean after exit.
   (doto System/out (.print "[?2004l") (.flush))

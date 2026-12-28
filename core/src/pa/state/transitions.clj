@@ -40,7 +40,7 @@
   (assoc db :identity identity))
 
 (defn set-history [db entries]
-  (assoc db :ui/history (vec entries)))
+  (assoc db :history/entries (vec entries)))
 
 (defn add-conversation-entry [db entry]
   (update db :conversation conj entry))
@@ -139,16 +139,16 @@
   (update db :tool/results append-capped tool-results-limit result))
 
 (defn append-history [db entry]
-  (update db :ui/history append-capped history-limit entry))
+  (update db :history/entries append-capped history-limit entry))
 
 (defn add-notification [db notification]
-  (update db :ui/notifications (fnil conj []) notification))
+  (update db :notifications/pending (fnil conj []) notification))
 
 (defn clear-notifications [db]
-  (assoc db :ui/notifications []))
+  (assoc db :notifications/pending []))
 
 (defn dismiss-notification [db id]
-  (update db :ui/notifications (fnil #(filterv (fn [n] (not= (:id n) id)) %) [])))
+  (update db :notifications/pending (fnil #(filterv (fn [n] (not= (:id n) id)) %) [])))
 
 (defn set-setting
   "Set runtime setting k to v in the :settings map. The sole transition for

@@ -14,7 +14,10 @@
 ;; ---------------------------------------------------------------------------
 
 (def initial-db
-  {:conversation      []
+  {;; Counts the changes made through the :db effect, so a client can tell which
+   ;; of two snapshots is newer. Starts over when the process does.
+   :db/rev            0
+   :conversation      []
    ;; Between a user message and the final assistant response. Switching sessions
    ;; is refused meanwhile, so a late reply cannot land in the wrong log.
    :turn/in-flight?   false
@@ -33,7 +36,10 @@
    :tool/results      []
    :events/recent     []
    :ui                {}
-   :ui/history        []
+   :history/entries   []
+   ;; Reminders that came due, and notices. Facts about the world, not about one
+   ;; screen: dismissing one anywhere dismisses it everywhere.
+   :notifications/pending []
    :identity          {}
    ;; In-session command/runtime settings. Changed only via the set-setting /
    ;; merge-settings transitions through the :db effect; read via queries/setting.

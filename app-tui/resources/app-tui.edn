@@ -3,5 +3,5 @@
 {:pa.ui/terminal {:logging    #ig/ref :pa.logging/timbre
                   :mcp        #ig/ref :mcp/registry
                   :dispatcher #ig/ref :pa.runtime/dispatcher
-                  :deltas     #ig/ref :ui/deltas
+                  :streams    #ig/ref :pa.runtime/streams
                   :llm        #ig/ref :llm/provider}}

@@ -43,13 +43,13 @@
 ;; ---------------------------------------------------------------------------
 
 (deftest reminder-due-adds-notification
-  (testing ":reminder/due adds a notification to :ui/notifications"
+  (testing ":reminder/due adds a notification to :notifications/pending"
     (let [event {:event/type   :reminder/due
                  :task/id      "task-1"
                  :task/payload {:text "Buy milk"}}
           fx    ((handler :reminder/due) {:db (base-db) :event event})]
-      (is (= 1 (count (get-in fx [:db :ui/notifications]))))
-      (let [n (first (get-in fx [:db :ui/notifications]))]
+      (is (= 1 (count (get-in fx [:db :notifications/pending]))))
+      (let [n (first (get-in fx [:db :notifications/pending]))]
         (is (= "task-1" (:id n)))
         (is (= :reminder (:type n)))
         (is (= {:text "Buy milk"} (:payload n)))))))
@@ -63,8 +63,8 @@
                     (:db ((handler :reminder/due) {:db db :event event}))))
           db1   (fire! (base-db) "task-1" "Buy milk")
           db2   (fire! db1       "task-2" "Call dentist")]
-      (is (= 2 (count (:ui/notifications db2))))
-      (is (= #{"task-1" "task-2"} (set (map :id (:ui/notifications db2))))))))
+      (is (= 2 (count (:notifications/pending db2))))
+      (is (= #{"task-1" "task-2"} (set (map :id (:notifications/pending db2))))))))
 
 (deftest reminder-due-emits-tap
   (testing ":reminder/due emits a :tap effect with the notification"

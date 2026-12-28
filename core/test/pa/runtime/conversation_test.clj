@@ -38,26 +38,26 @@
 (deftest user-message-handler-deduplicates-history
   (let [base-db {:conversation []
                  :identity     {:identity {:front-matter {:name "Aria"} :prose ""}}}]
-    (testing "new message: appends to :ui/history and emits :history/append"
-      (let [db (assoc base-db :ui/history [{:history/text "old"}])
+    (testing "new message: appends to :history/entries and emits :history/append"
+      (let [db (assoc base-db :history/entries [{:history/text "old"}])
             fx ((handler :user/message)
                 {:db db :event {:event/type :user/message :content "hello"}})]
-        (is (= "hello" (:history/text (last (:ui/history (:db fx)))))
+        (is (= "hello" (:history/text (last (:history/entries (:db fx)))))
             "entry appended to db history")
         (is (= "hello" (:history/text (:history/append fx)))
             ":history/append effect emitted")))
 
-    (testing "duplicate message: skips :ui/history append and omits :history/append"
-      (let [db (assoc base-db :ui/history [{:history/text "hello"}])
+    (testing "duplicate message: skips :history/entries append and omits :history/append"
+      (let [db (assoc base-db :history/entries [{:history/text "hello"}])
             fx ((handler :user/message)
                 {:db db :event {:event/type :user/message :content "hello"}})]
-        (is (= 1 (count (:ui/history (:db fx))))
+        (is (= 1 (count (:history/entries (:db fx))))
             "history length unchanged")
         (is (not (contains? fx :history/append))
             ":history/append effect absent")))
 
     (testing "consecutive duplicate: second call with same text omits effect"
-      (let [db1 (assoc base-db :ui/history [])
+      (let [db1 (assoc base-db :history/entries [])
             fx1 ((handler :user/message)
                  {:db db1 :event {:event/type :user/message :content "ping"}})
             db2 (:db fx1)

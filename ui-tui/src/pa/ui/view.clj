@@ -70,11 +70,14 @@
 
 (defn- collapsed-tool-output
   "A tool-result turn's content: faint, capped at tool-output-max-lines
-  wrapped lines, with a trailing count of what was elided."
-  [content width]
+  wrapped lines, with a trailing count of what was elided. omitted is how many
+  more characters there were than the core sent, counted here as the lines they
+  would have filled."
+  [content omitted width]
   (let [lines (str/split-lines (wrap-text content width))
         shown (take tool-output-max-lines lines)
-        more  (- (count lines) tool-output-max-lines)]
+        more  (+ (max 0 (- (count lines) tool-output-max-lines))
+                 (long (Math/ceil (/ (or omitted 0) width))))]
     (->> (cond-> (mapv #(style/styled % :faint true) shown)
            (pos? more) (conj (style/styled (str "… +" more " more lines") :faint true)))
          (str/join "\n"))))
@@ -92,7 +95,8 @@
                   attachments))
    width))
 
-(defn- render-turn [{:keys [role content tool-calls attachments pending? markdown?]} width names]
+(defn- render-turn [{:keys [role content tool-calls attachments pending? markdown?]
+                     omitted :content/omitted} width names]
   (let [w     (max 1 width)
         label (case role
                 :user      (style/styled (or (:user names) "You")            :fg common/accent :bold true)
@@ -109,7 +113,7 @@
                 (conj (style/styled "thinking…" :faint true))
                 (not (str/blank? content))
                 (conj (cond
-                        (= :tool role) (collapsed-tool-output (str content) w)
+                        (= :tool role) (collapsed-tool-output (str content) omitted w)
                         markdown?      (markdown/render (str content) w)
                         :else          (wrap-text (str content) w)))
                 (seq tool-calls)
@@ -209,7 +213,7 @@
 
 (defn- notification-banner
   "The pending-notifications panel, or nil when there are none. Reminders
-  fire into :ui/notifications (see :reminder/due); this is where they become
+  fire into :notifications/pending (see :reminder/due); this is where they become
   visible. A bordered box like the other panels; the first line carries the
   dismiss hint."
   [model]

@@ -103,14 +103,14 @@
 ;; queries/notifications
 ;; ---------------------------------------------------------------------------
 
-(deftest notifications-returns-nil-on-initial-db
-  (testing "returns nil when key is absent"
-    (is (nil? (queries/notifications base-db)))))
+(deftest notifications-is-empty-on-initial-db
+  (testing "none are pending at startup"
+    (is (= [] (queries/notifications base-db)))))
 
 (deftest notifications-returns-vector
-  (testing "returns the :ui/notifications vector"
+  (testing "returns the :notifications/pending vector"
     (let [notifs [{:id "a" :type :reminder}]
-          db     (assoc base-db :ui/notifications notifs)]
+          db     (assoc base-db :notifications/pending notifs)]
       (is (= notifs (queries/notifications db))))))
 
 ;; ---------------------------------------------------------------------------

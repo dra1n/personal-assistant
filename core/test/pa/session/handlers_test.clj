@@ -80,7 +80,7 @@
 (deftest save-decides-by-what-the-session-is
   (let [save   (fn [s name] (handle {:event/type :session/save-read :event/id 1
                                      :session s :turns turns :name name}))
-        notice #(get-in % [:db :ui/notifications 0 :payload :text])]
+        notice #(get-in % [:db :notifications/pending 0 :payload :text])]
     (is (= {:session/name {:session unsaved :turns turns :name nil :announce? true}}
            (save unsaved nil)))
     (is (= {:session/rename {:session saved :title "New Name" :slug "new-name"}}

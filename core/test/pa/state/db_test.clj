@@ -43,7 +43,9 @@
   (testing ":db effect correctly updates runtime state"
     (let [new-db (assoc db/initial-db :conversation [{:role :user :text "hi"}])]
       (executor/execute-effect :db new-db {})
-      (is (= new-db @db/db)))))
+      (is (= (assoc new-db :db/rev 1) @db/db))
+      (executor/execute-effect :db new-db {})
+      (is (= 2 (:db/rev @db/db)) "counted from the live state, not the handler's copy"))))
 
 ;; ---------------------------------------------------------------------------
 ;; :events/recent accumulation
@@ -110,7 +112,7 @@
   (let [grow #(reduce % db/initial-db (range 1000))]
     (is (= 100 (count (:tool/results (grow tr/add-tool-result)))))
     (is (= 100 (count (:memories (grow tr/add-memory)))))
-    (is (= history/history-limit (count (:ui/history (grow tr/append-history))))
+    (is (= history/history-limit (count (:history/entries (grow tr/append-history))))
         "as many as a restart would load")
     (is (= 1000 (count (:conversation (grow tr/add-conversation-entry))))
         "the prompt is built from it, so it is never trimmed")))

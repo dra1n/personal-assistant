@@ -68,24 +68,24 @@ Makes core state safe to broadcast to N consumers: keys named for what they are 
 who reads them, a revision counter, a projection, and mults replacing the two pieces of
 global JVM state that only ever supported one consumer.
 
-- [ ] Rename `:ui/notifications` → `:notifications/pending` across `pa.state.db/initial-db`,
+- [x] Rename `:ui/notifications` → `:notifications/pending` across `pa.state.db/initial-db`,
       `pa.state.transitions/{add,clear,dismiss}-*`, `pa.state.queries/notifications`,
       `pa.ui.view`, and the affected tests. These are reminders coming due
       (`pa.scheduler.handlers`) — facts about the world that belong on every attached UI, and
       dismissing one anywhere should dismiss it everywhere
-- [ ] Leave command usage errors (`pa.commands.handlers`, `:command/rejected`) in the same
+- [x] Leave command usage errors (`pa.commands.handlers`, `:command/rejected`) in the same
       bucket: with a single user, a stray warning flashing on a second screen costs nothing
       worth the extra key
-- [ ] Rename `:ui/history` → `:history/entries` across `pa.state.db`,
+- [x] Rename `:ui/history` → `:history/entries` across `pa.state.db`,
       `pa.state.transitions/{set,append}-history`, `pa.runtime.handlers`' duplicate check, and
       `pa.ui.app` recall — matching the vocabulary the entries (`:history/text`) and effect
       (`:history/append`) already use
-- [ ] Add a monotonic `:db/rev` counter incremented in the `:db` effect
+- [x] Add a monotonic `:db/rev` counter incremented in the `:db` effect
       (`pa.runtime.executor`)
-- [ ] Include Phase 10's `:session/current` in the projection, and push a state update on
+- [x] Include Phase 10's `:session/current` in the projection, and push a state update on
       `/load` — switching sessions replaces the conversation wholesale, and every attached
       client has to follow rather than keep rendering the old one
-- [ ] Implement `project-for-client` as a list of the keys clients get, not of the ones they
+- [x] Implement `project-for-client` as a list of the keys clients get, not of the ones they
       do not: `:app/exits-waiting` can hold promises, which cannot be encoded, and
       `:events/recent`, `:tool/results` and `:sessions/closing` are of no use to a UI. Include
       `:sessions/saved`, which the `/load` picker reads, and `:turn/in-flight?`, which opens the
@@ -93,20 +93,29 @@ global JVM state that only ever supported one consumer.
       (decision 6). Snapshots
       are cheap in-process thanks to structural sharing; over a socket every unread key is
       re-serialized on every transition, and projection is where that cost is paid once
-- [ ] Replace the `tap>` state broadcast with an `async/mult` owned by a core component
+- [x] Replace the `tap>` state broadcast with an `async/mult` owned by a core component
       (`pa.runtime.interceptors/db-tap-interceptor`); each connection taps it with its own
       `sliding-buffer 1`. Keep the `tap>` emission alongside it — Portal (`pa.observability`)
       is a legitimate second consumer and must not lose the feed
-- [ ] Give the log stream one appender installed once at core startup feeding a mult;
+- [x] Give the log stream one appender installed once at core startup feeding a mult;
       connections tap it with their own dropping buffers instead of each calling
       `merge-config!` (`pa.ui.core` today)
-- [ ] Convert `:ui/deltas` (`resources/system.edn`) to a mult on the same pattern — already a
+- [x] Convert `:ui/deltas` (`resources/system.edn`) to a mult on the same pattern — already a
       shared channel between dispatcher and UI, so it needs fan-out, not restructuring
-- [ ] Resolve `logging/set-console!`: `pa.core/-main` and `pa.ui.core` both silence stdout
+- [x] Resolve `logging/set-console!`: `pa.core/-main` and `pa.ui.core` both silence stdout
       because the TUI owns the terminal. A core with no attached UI has no such constraint and
       should log to stdout normally; move that decision into the client
-- [ ] Tests: two taps on each mult both receive; `project-for-client` returns only listed keys;
+- [x] Tests: two taps on each mult both receive; `project-for-client` returns only listed keys;
       `:db/rev` advances once per `:db` effect
+
+As built: `:pa.runtime/streams` owns all three broadcasts and makes each subscriber's channels
+itself, so none of them can block the others. The state stream carries the db; whoever serves
+clients projects it (`pa.state.projection`), once for all of them in Group 4. The TUI already
+reads the projection, with `:app/quit-ready?` added for it alone. The projection also shortens
+long tool-call arguments and reduces `:identity` to the names and the message of the day. The
+largest saved session went from 444 KB to about a quarter of that per update. Nothing in core
+silences the console any more: `pa.app-tui` and `pa.ui.core` do, and the TUI needs its own way
+to once it no longer depends on core.
 
 ### Group 3 — `pa.protocol` and the op surface
 
@@ -237,6 +246,8 @@ twice.
       charm `update-model` message types (`:runtime/db-updated`, `:llm/delta`,
       `:log/appended`) stay exactly as they are — that is the payoff for the seam already being
       in the right place
+- [ ] Open the live preview on `:turn/in-flight?` instead of on Enter, so every client shows a
+      reply being written, whichever of them asked
 - [ ] Keep an in-process mode for development: the same client code against direct channels, no
       socket. The REPL workflow must not require a running daemon
 - [ ] The in-process mode takes the single-instance lock (decision 11), and reports a running

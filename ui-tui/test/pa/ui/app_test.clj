@@ -246,7 +246,7 @@
 (deftest selector-arrows-take-priority-over-history-navigation
   (testing "while the overlay is open ↑ moves the highlight, not command history"
     (let [m      (-> (fresh)
-                     (assoc :db {:ui/history [{:history/text "old message"}]})
+                     (assoc :db {:history/entries [{:history/text "old message"}]})
                      (type-str "/m"))
           [up _] (app/update-model m (msg/key-press :up))]
       (is (= "/m" (:input up)) "the buffer was not replaced by a history entry")
@@ -307,7 +307,7 @@
 (deftest cursor-movement-preserves-history-navigation
   (testing "moving the cursor inside a recalled entry keeps nav active; editing exits it"
     (let [model  {:input "" :nav/index nil :nav/draft "" :focus :input
-                  :db {:ui/history [{:history/text "git status"}]}}
+                  :db {:history/entries [{:history/text "git status"}]}}
           [m1 _] (app/update-model model (msg/key-press :up))
           [m2 _] (app/update-model m1 (msg/key-press :left))
           [m3 _] (app/update-model m2 (msg/key-press "!"))]
@@ -380,7 +380,7 @@
           [m _] (app/update-model m0
                                   {:type :runtime/db-updated
                                    :db {:conversation conv
-                                        :ui/notifications [{:id "n1" :type :reminder
+                                        :notifications/pending [{:id "n1" :type :reminder
                                                             :payload {:text "stretch"}}]}})]
       (is (= "partial reply" (:streaming m))
           "a reminder firing mid-stream does not wipe the preview"))))
@@ -537,7 +537,7 @@
   [& texts]
   {:input "" :nav/index nil :nav/draft ""
    :focus :input
-   :db {:ui/history (mapv #(hash-map :history/text %) texts)}})
+   :db {:history/entries (mapv #(hash-map :history/text %) texts)}})
 
 (deftest up-arrow-in-input-focus-navigates-history
   (testing "↑ while input focused steps back through history"
@@ -594,7 +594,7 @@
 (deftest ctrl-x-dismisses-pending-notifications
   (testing "^X dispatches :notifications/clear when the banner is showing"
     (let [events  (atom [])
-          model   {:db {:ui/notifications [{:id "n1" :type :reminder :payload {:text "x"}}]}
+          model   {:db {:notifications/pending [{:id "n1" :type :reminder :payload {:text "x"}}]}
                    :dispatch! #(swap! events conj %)}
           [m cmd] (app/update-model model (msg/key-press "x" :ctrl true))]
       (is (= model m) "the model itself is untouched — clearing flows back via the db subscription")
