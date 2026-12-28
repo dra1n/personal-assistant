@@ -5,8 +5,8 @@
            [java.nio.file CopyOption Files LinkOption StandardCopyOption]))
 
 (defn replace-file!
-  "Write content to file in one step, so that neither a reader nor a crash can come
-  upon half of it, or none. A symbolic link is followed rather than replaced, and a
+  "Write content to file in one step, so that neither a reader nor a killed process
+  can leave or find half of it, or none. A symbolic link is followed rather than replaced, and a
   file that exists keeps its permissions."
   [file content]
   (let [file    (io/file file)
@@ -17,9 +17,9 @@
       (when exists?
         (Files/setPosixFilePermissions (.toPath tmp)
                                        (Files/getPosixFilePermissions target (make-array LinkOption 0))))
-      (.write out (.getBytes (str content) "UTF-8"))
-      ;; Or the move could reach the disk before what was written.
-      (.sync (.getFD out)))
+      ;; Not synced to the disk, which can take a second when it is busy, and callers
+      ;; are on the dispatcher's loop. Only a power cut could make that matter.
+      (.write out (.getBytes (str content) "UTF-8")))
     (Files/move (.toPath tmp) target
                 (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE]))))
 

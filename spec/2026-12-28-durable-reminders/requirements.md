@@ -38,7 +38,9 @@ there for the client that connects at 9am, whatever happened to the process in b
    crash in between fires the reminder again rather than losing it.
 5. **A notification's id is its identity.** Adding one that is already pending replaces it, so a
    reminder fired again shows once.
-6. **Files are replaced by writing a temporary file next to them, syncing it, and moving it over.**
+6. **Files are replaced by writing a temporary file next to them and moving it over.** The file is
+   not synced to the disk first: that took up to a second on a busy one, and would hold up the
+   dispatcher. It leaves a power cut, as opposed to a crash, as a remaining risk.
    A symbolic link stays a link, and the file keeps its permissions: `memory.md` belongs to the
    person, who may keep it elsewhere or have made it private.
 7. **An unreadable file is skipped with a warning and left where it is**, so it can be looked at.

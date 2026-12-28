@@ -4,7 +4,7 @@
 
 ### Group 1 — Safe files
 
-- [x] `pa.storage.fs/replace-file!`: temporary file, sync, move; keeps links and permissions
+- [x] `pa.storage.fs/replace-file!`: temporary file, then move; keeps links and permissions
 - [x] Use it for scheduled and completed tasks, session metadata and `memory.md`
 - [x] `load-tasks` skips what is not a task, with a warning naming the file
 - [x] Tests: a reader never sees half a file; links and permissions survive; a core starts with an

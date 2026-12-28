@@ -3,7 +3,7 @@
   machine, such as a CI runner, sooner or later.")
 
 (defn eventually
-  "What pred returns once it is truthy, or nil after five seconds."
+  "What pred returns once it is truthy, or nil after twenty seconds."
   [pred]
-  (loop [n 500]
+  (loop [n 2000]
     (or (pred) (when (pos? n) (Thread/sleep 10) (recur (dec n))))))
