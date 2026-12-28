@@ -206,7 +206,7 @@
   (is (eventually #(= 1 (count (session/saved-dirs *root*)))))
   (is (= [] (said)))
   (is (nil? (current)) "the next session is created by its first message")
-  (is (inst? (:session/ended-at (session/read-metadata (first (session/saved-dirs *root*))))))
+  (is (eventually #(inst? (:session/ended-at (session/read-metadata (first (session/saved-dirs *root*)))))))
   (is (eventually #(= 1 (count @(:extractions *llm*)))))
   (is (str/includes? (first @(:extractions *llm*)) "hello")))
 
@@ -227,7 +227,7 @@
       (let [text (last @(:extractions *llm*))]
         (is (str/includes? text "follow-up"))
         (is (not (str/includes? text "old question"))))
-      (is (= 4 (:session/message-count (session/read-metadata dir))))
+      (is (eventually #(= 4 (:session/message-count (session/read-metadata dir)))))
       (is (= "Earlier" (:session/title (session/read-metadata dir)))))))
 
 (deftest a-session-only-looked-at-is-not-extracted-again

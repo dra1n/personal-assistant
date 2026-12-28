@@ -20,7 +20,8 @@
   files, not N large ones."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io])
-  (:import [java.time Instant LocalDateTime ZoneId]
+  (:import [java.nio.file CopyOption Files StandardCopyOption]
+           [java.time Instant LocalDateTime ZoneId]
            [java.time.format DateTimeFormatter]))
 
 ;; java.time.Instant has no default EDN print method — same fix as storage.events.
@@ -186,9 +187,14 @@
    :session/summary         nil})
 
 (defn write-metadata!
-  "Write the sidecar for the session directory dir."
+  "Write the sidecar for the session directory dir. It is replaced in one step, so
+  that neither a reader nor a crash can come upon half of it."
   [dir metadata]
-  (spit (sidecar-path dir) (str (pr-str (dissoc metadata :session/dir)) "\n")))
+  (let [file (io/file (sidecar-path dir))
+        tmp  (io/file (str file ".tmp"))]
+    (spit tmp (str (pr-str (dissoc metadata :session/dir)) "\n"))
+    (Files/move (.toPath tmp) (.toPath file)
+                (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE]))))
 
 (defn read-metadata
   "Parse the sidecar in dir, or nil if it is missing or unreadable. A session

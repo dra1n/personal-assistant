@@ -155,6 +155,18 @@
 ;; Provisional? is derived, not stored
 ;; ---------------------------------------------------------------------------
 
+(deftest a-sidecar-is-never-seen-half-written
+  (let [metadata (session/new-metadata (random-uuid) (Instant/now))
+        _        (session/write-metadata! *root* metadata)
+        writing  (future (dotimes [_ 2000] (session/write-metadata! *root* metadata)))
+        missed   (loop [missed 0]
+                   (if (realized? writing)
+                     missed
+                     (recur (if (session/read-metadata *root*) missed (inc missed)))))]
+    @writing
+    (is (zero? missed))
+    (is (= ["session.edn"] (vec (.list (io/file *root*)))) "and nothing is left beside it")))
+
 (deftest provisional?-follows-the-directory
   (let [s     (session/create! *root*)
         saved (str (io/file *root* "2026-09-04T14-32-renamed"))]
