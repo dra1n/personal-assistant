@@ -2,6 +2,7 @@
   "Starts and stops a system. Requiring this loads every core component; an app
   requires its own and passes the config that names them."
   (:require [integrant.core :as ig]
+            [pa.instance]
             [pa.logging]
             [pa.observability]
             [pa.commands.builtin]
@@ -36,10 +37,23 @@
 
 (defonce ^:private state (atom nil))
 
-(defn start! [config]
-  (let [sys (ig/init config)]
-    (reset! state sys)
-    sys))
+(defn- startup-error
+  "What to tell the person when e is something they can put right, or nil."
+  [e]
+  (some #(when (:pa/startup-error (ex-data %)) (ex-message %))
+        (take-while some? (iterate ex-cause e))))
+
+(defn start!
+  "Start a process's system. If it cannot start for a reason the person can put
+  right, say so and exit."
+  [config]
+  (try
+    (reset! state (ig/init config))
+    (catch Exception e
+      (if-let [message (startup-error e)]
+        (do (binding [*out* *err*] (println message))
+            (System/exit 1))
+        (throw e)))))
 
 (defn stop! []
   (when-let [sys @state]

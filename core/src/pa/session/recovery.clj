@@ -16,22 +16,15 @@
             [pa.storage.session :as session]
             [taoensso.timbre :as log]))
 
-;; INTERIM. A second process may be appending to a `.live-*` directory right
-;; now, and renaming it would pull the log out from under it. A recently written
-;; log is therefore left alone, and picked up by a later startup. Phase 11's
-;; single-instance lock supersedes this guess; delete it when that lands.
-(def ^:private recency-guard-ms (* 5 60 1000))
-
 ;; Orphans are promoted one at a time so they are promoted in order. This bounds
 ;; how long one that never finishes can hold up the rest.
 (def ^:private promote-timeout-ms 120000)
 
 (defn orphaned-dirs
-  "Provisional session directories under root that nothing has written to
-  recently, oldest first. now is epoch milliseconds."
-  [root now]
-  (filterv #(>= (- now (session/last-modified %)) recency-guard-ms)
-           (session/provisional-dirs root)))
+  "Provisional session directories under root, oldest first. No other process can
+  have one open: pa.instance sees to it."
+  [root]
+  (vec (session/provisional-dirs root)))
 
 (defn- continued-since-close?
   "Does this saved session's log hold events from after it was last closed? The
@@ -48,12 +41,10 @@
             (> (inst-ms at) closed-at))))))
 
 (defn unclosed-saved-dirs
-  "Saved session directories that were continued and never closed again, and that
-  nothing has written to recently, oldest first. now is epoch milliseconds."
-  [root now]
-  (filterv #(and (>= (- now (session/last-modified %)) recency-guard-ms)
-                 (continued-since-close? %))
-           (session/saved-dirs root)))
+  "Saved session directories that were continued and never closed again, oldest
+  first."
+  [root]
+  (filterv continued-since-close? (session/saved-dirs root)))
 
 (defn orphan-event
   "The :session/orphaned event for a directory. The sidecar's message count
@@ -85,9 +76,8 @@
 ;; The scan runs during init, the promotion in the background: it makes LLM calls
 ;; for each session, and startup should not wait on them.
 (defmethod ig/init-key :pa.session/recovery [_ {:keys [events dispatcher]}]
-  (let [now  (System/currentTimeMillis)
-        dirs (into (orphaned-dirs (:root events) now)
-                   (unclosed-saved-dirs (:root events) now))]
+  (let [dirs (into (orphaned-dirs (:root events))
+                   (unclosed-saved-dirs (:root events)))]
     ;; Fill /load's picker with what is already saved; each promotion refreshes it.
     ((:dispatch! dispatcher) {:event/type :session/list-requested})
     (when (seq dirs)

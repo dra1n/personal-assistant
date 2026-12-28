@@ -5,9 +5,13 @@
 ;; the ref; it exists to order the graph. A new component that logs should
 ;; carry it too.
 ;;
+;; Logging in turn refs :pa/instance, so that a core whose PA_HOME is taken is
+;; refused before it has touched anything there.
+;;
 ;; This is the core on its own. An app adds its components in a fragment of its
 ;; own, merged over this one (see pa.config/system-config).
-{:pa.logging/timbre       {}
+{:pa/instance             {}
+ :pa.logging/timbre       {:instance #ig/ref :pa/instance}
 
  :pa.observability/portal {:logging  #ig/ref :pa.logging/timbre
                            :enabled? #boolean #or [#env PORTAL_ENABLED #setting [:portal :enabled?] false]
@@ -53,6 +57,7 @@
 
  :pa.runtime/clients      {:logging    #ig/ref :pa.logging/timbre
                            :dispatcher #ig/ref :pa.runtime/dispatcher
+                           :streams    #ig/ref :pa.runtime/streams
                            :llm        #ig/ref :llm/provider
                            :mcp        #ig/ref :mcp/registry}
 

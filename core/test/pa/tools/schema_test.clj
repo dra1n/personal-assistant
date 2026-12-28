@@ -160,14 +160,14 @@
     (gen/let [drop-kw (gen/elements required)]
       (dissoc (into {}
                     (for [[k {:keys [type]}] props
-                          :let [v (case type "string" "val" "boolean" true "val")]]
+                          :let [v (case type "string" "val" "boolean" true "integer" 1 "val")]]
                       [k v]))
               drop-kw))))
 
 (defn- valid-args-for [schema]
   (into {}
         (for [[k {:keys [type]}] (:properties schema {})
-              :let [v (case type "string" "val" "boolean" true "val")]]
+              :let [v (case type "string" "val" "boolean" true "integer" 1 "val")]]
           [k v])))
 
 (defspec missing-required-always-fails 50

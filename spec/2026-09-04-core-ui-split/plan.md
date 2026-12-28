@@ -154,29 +154,32 @@ Testable end to end before a socket exists.
 
 ### Group 4 — Transport & daemon process
 
-- [ ] http-kit WebSocket server as an Integrant component bound to loopback, one
-      transit-encoded message per frame. WebSocket rather than a Unix socket because one
-      transport serves both a local desktop client and, later, a phone. Declare
-      http-kit, which is on the classpath today only through Portal
-- [ ] Per-connection backpressure: each connection gets its own sliding/dropping buffers and
-      drops its own frames; a wedged client must never stall the dispatcher go-loop
-- [ ] Shared secret in `<PA_HOME>/config.edn` via the existing `#setting` aero plumbing (same
-      pattern as `:llm` and `:mcp`), checked at connect; add a commented block to
-      `resources/templates/config.edn`
-- [ ] `pa.daemon` entry point + `daemon-config`: the full Integrant graph minus
-      `:pa.ui/terminal` and `:ui/deltas`' UI half, plus the socket server
-- [ ] Single-instance lock under `<PA_HOME>` so two cores cannot race on `events.edn` and the
-      SQLite db — the same `daemon.edn` clients discover the core through, not a second
-      pidfile alongside it
-- [ ] Delete the five-minute guard in `pa.session.recovery` once the lock holds. Under launchd
-      it would skip exactly the session that just crashed, until the restart after next
-- [ ] Verify that a second process on the same `PA_HOME`, a REPL included, is refused by the
-      lock. `pa.storage.events` locks in-process only, so two live cores on one home are
-      prevented rather than supported (decision 11)
-- [ ] Tests: two fake connections both receive the snapshot for a `:user/message` dispatched
-      by one of them; a connection that never drains drops its own frames while others keep
-      receiving; `:notification/dismiss` from one connection clears it from the other's next
-      snapshot
+Run it with `clojure -M:daemon` until Group 6 adds `ada daemon`. Until Group 7 the TUI cannot
+connect to it.
+
+- [x] `pa.server` — http-kit WebSocket server on 127.0.0.1, one message per text frame. WebSocket
+      rather than a Unix socket because one transport serves both a local desktop client and,
+      later, a phone
+- [x] Connections, in `pa.runtime.clients/connect!`, know nothing of sockets, so Group 7's
+      in-process mode can use them too. Nothing is sent or accepted before a hello
+- [x] Per-connection backpressure: each connection has its own dropping buffers. http-kit queues
+      without limit, so each frame is followed by a ping and at most 16 may be unanswered. A
+      client that leaves them so for 30 s is disconnected; one that has gone silent is noticed
+      within about 30 s, which Group 5 needs to tell that a connection was lost
+- [x] Shared secret, sent as `Authorization: Bearer` when connecting. `:server :secret` and
+      `:server :port` in `config.edn` are optional: without them each start picks a free port and
+      a new secret, and clients on this machine read both from `daemon.edn`. A browser cannot set
+      that header on a WebSocket, so a web client will need another way to send it
+- [x] `pa.daemon` entry point: `system.edn` plus the server, from the fragment
+      `core/resources/daemon.edn`
+- [x] `pa.instance` — the single-instance lock on `<PA_HOME>/daemon.edn`. The operating system
+      holds it, so a crash releases it and no pid has to be checked. Everything starts after it,
+      logging included. The daemon, `ada` and the REPL all take it, since it is in `system.edn`
+- [x] The five-minute guard in `pa.session.recovery` is gone. It also kept recovery away from the
+      session this core had just opened, so the server and the terminal now start after recovery
+      has looked
+- [x] A second process on the same `PA_HOME` is refused, and told which process has it
+- [x] Tests: connections over a real dispatcher, real sockets, and a lock held by another process
 
 ### Group 5 — Detach vs. shutdown
 

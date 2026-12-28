@@ -1,8 +1,8 @@
 (ns pa.runtime.clients
-  "The core's side of pa.protocol: what each message from a client does. How it
-  arrived, and where a reply goes, is for whoever calls :handle!. State and streams
-  are broadcast by pa.runtime.streams."
-  (:require [integrant.core :as ig]
+  "The core's side of pa.protocol: what each message from a client does, and what a
+  connected client is sent. How messages travel is for whoever calls :connect!."
+  (:require [clojure.core.async :as async]
+            [integrant.core :as ig]
             [pa.commands.registry :as commands]
             [pa.protocol :as protocol]
             [pa.state.db :as db]
@@ -45,6 +45,14 @@
                            (when (> theirs protocol/version) ", then restart the core")
                            "."))))
 
+(defn- refuse
+  "Log it, and return the reply if it asked for one."
+  [message why]
+  (let [{:keys [op/id] :as m} (when (map? message) message)]
+    (log/warn "refused a client's message" (select-keys m [:msg/kind :event/type :op/type]))
+    (when (some? id)
+      (protocol/failure id :protocol/refused why))))
+
 (defn- handle!
   "Act on a message, and return the reply if it asks for one."
   [{:keys [dispatcher] :as deps} message]
@@ -54,10 +62,63 @@
       :op    (case type
                :client/hello (hello deps accepted)
                :client/bye   (protocol/reply id nil)))
-    (let [{:keys [op/id] :as m} (when (map? message) message)]
-      (log/warn "refused a client's message" (select-keys m [:msg/kind :event/type :op/type]))
-      (when (some? id)
-        (protocol/failure id :protocol/refused "The core does not accept this request.")))))
+    (refuse message "The core does not accept this request.")))
+
+;; ---------------------------------------------------------------------------
+;; Connections
+;; ---------------------------------------------------------------------------
+
+(defn- send-all!
+  "Put replies on out, and once a hello has been answered, state and streams too.
+  Each value waits to be taken before the next is chosen. Whatever arrives meanwhile
+  is kept or dropped by the subscription's buffers, so a client that is behind skips
+  to the latest state."
+  [out replies {:keys [state delta log]}]
+  (async/go-loop [ports [replies]
+                  rev   -1]
+    (let [[v port] (async/alts! ports :priority true)]
+      (when (some? v)
+        (condp = port
+          replies (let [{:keys [reply greeted?]} v]
+                    (when (async/>! out reply)
+                      (if greeted?
+                        (recur [replies state delta log] (get-in reply [:op/value :db/rev]))
+                        (recur ports rev))))
+          ;; One from before the hello may still be in the buffer.
+          state   (if (> (:db/rev v) rev)
+                    (when (async/>! out (protocol/state (projection/project-for-client v)))
+                      (recur ports (:db/rev v)))
+                    (recur ports rev))
+          delta   (when (async/>! out (protocol/stream :delta v)) (recur ports rev))
+          log     (when (async/>! out (protocol/stream :log v)) (recur ports rev)))))))
+
+(defn- connect!
+  "Returns {:receive! <fn of a message> :out <channel of messages> :close! <fn>}.
+  out closes when the core has nothing more to say. Until a hello is accepted
+  nothing else is."
+  [{:keys [streams] :as deps}]
+  (let [subscription ((:subscribe! streams))
+        replies      (async/chan 32)
+        out          (async/chan)
+        greeted?     (atom false)
+        close!       (fn []
+                       ((:close! subscription))
+                       (async/close! replies)
+                       (async/close! out))]
+    (send-all! out replies subscription)
+    {:out      out
+     :close!   close!
+     :receive! (fn [message]
+                 (let [hello? (= :client/hello (:op/type message))
+                       reply  (if (or hello? @greeted?)
+                                (handle! deps message)
+                                (refuse message "Say hello first."))
+                       ok?    (and hello? (= :ok (:op/status reply)))]
+                   (when ok? (reset! greeted? true))
+                   (when (and reply (not (async/offer! replies {:reply reply :greeted? ok?})))
+                     ;; Asking without reading the answers.
+                     (close!))))}))
 
 (defmethod ig/init-key :pa.runtime/clients [_ deps]
-  {:handle! (partial handle! deps)})
+  {:handle!  (partial handle! deps)
+   :connect! (partial connect! deps)})

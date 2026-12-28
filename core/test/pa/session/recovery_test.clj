@@ -160,24 +160,23 @@
                (map #(second (re-find #"User: (\w+) question" %)) @calls)))
         (is (= 3 (count (session/saved-dirs (root)))))))))
 
-(deftest a-recently-written-session-is-left-alone
-  (let [live (orphan! "2026-09-04T14-32" (exchange "still typing") :ms-ago 1000)]
-    (orphan! "2026-09-03T14-32" (exchange "long gone"))
+(deftest a-session-that-crashed-a-moment-ago-is-recovered
+  (testing "launchd restarts a crashed core within seconds"
+    (orphan! "2026-09-04T14-32" (exchange "still typing") :ms-ago 0)
     (with-recovery nil
       (fn [_]
-        (is (= [live] (session/provisional-dirs (root)))
-            "another process may still be appending to it")
+        (is (empty? (session/provisional-dirs (root))))
         (is (= 1 (count (session/saved-dirs (root)))))))))
 
 (deftest recovery-does-not-disturb-the-active-session
   (orphan! "2026-09-04T14-32" (exchange "crashed"))
   (let [store  (ig/init-key :storage/events {:fs {:root *home*}})
+        found  (recovery/orphaned-dirs (root))
         _      ((:append-event! store) (event :user/message "current"))
         active ((:current store))
         disp   (ig/init-key :pa.runtime/dispatcher {:events store})]
     (try
-      (recovery/recover! (recovery/orphaned-dirs (root) (System/currentTimeMillis))
-                         (:dispatch! disp))
+      (recovery/recover! found (:dispatch! disp))
       (is (= active ((:current store))))
       (is (= [(:session/dir active)] (session/provisional-dirs (root))))
       (finally (async/close! (:channel disp))))))
@@ -246,13 +245,12 @@
           (is (= 4 (:session/extracted-turns metadata) (:session/message-count metadata)))
           (is (= #inst "2026-09-04T12:00:00Z" (:session/ended-at metadata))))))
     (testing "and only once"
-      (is (empty? (recovery/unclosed-saved-dirs (root) (System/currentTimeMillis)))))))
+      (is (empty? (recovery/unclosed-saved-dirs (root)))))))
 
 (deftest which-saved-sessions-were-never-closed
   (let [found? (fn [n metadata]
                  (let [dir (saved! (str "2026-09-04T14-3" n "-wal") (exchange "q") metadata)]
-                   (boolean (some #{dir} (recovery/unclosed-saved-dirs
-                                          (root) (System/currentTimeMillis))))))]
+                   (boolean (some #{dir} (recovery/unclosed-saved-dirs (root))))))]
     (is (found? 0 {:session/ended-at nil}) "a /save, then a crash")
     (is (found? 1 {:session/ended-at before-the-events}))
     (is (not (found? 2 {:session/ended-at after-the-events})))

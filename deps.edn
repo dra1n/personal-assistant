@@ -7,6 +7,9 @@
  :aliases
  {:run   {:main-opts ["-m" "pa.app-tui"]}
 
+  ;; The core on its own, for clients to connect to.
+  :daemon {:main-opts ["-m" "pa.daemon"]}
+
   :dev   {:extra-paths ["app-tui/dev"]
           :extra-deps  {nrepl/nrepl       {:mvn/version "1.7.0"}
                         cider/cider-nrepl {:mvn/version "0.59.0"}

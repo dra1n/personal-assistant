@@ -18,6 +18,12 @@
  ;;          :launcher "vs-code"}
  ;; :settings {:markdown true}                              ; render assistant replies as styled markdown (default true)
 
+ ;; How clients reach the assistant when it runs as a daemon. Clients on this
+ ;; machine find it by themselves, so neither value is needed for them: each start
+ ;; picks a free port and a new secret.
+ ;; :server {:port   7420
+ ;;          :secret #env PA_SERVER_SECRET}
+
  ;; MCP servers. Each entry spawns a local subprocess on startup and exposes
  ;; that server's tools, resources, and prompts to the assistant. Writing a
  ;; block opts the server in; :enabled? false keeps it configured but inert —

@@ -17,16 +17,16 @@ runtime state grows without bound over a month-long process.
 
 ### Tests
 
-- [ ] Protocol round-trip: every client-originable event and every op survives transit
+- [x] Protocol round-trip: every client-originable event and every op survives transit
       encode/decode with keywords, namespaced keys, and `Instant` intact
-- [ ] Rejection: an event type outside the client allowlist is refused, not dispatched —
+- [x] Rejection: an event type outside the client allowlist is refused, not dispatched —
       including `:app/quit-requested`, which is deliberately not client-originable
 - [ ] Two-client fan-out: two fake connections both receive the state snapshot for a
       `:user/message` dispatched by one of them, and both see a reminder notification raised by
       the scheduler with no client involved
-- [ ] Dismiss-everywhere: `:notification/dismiss` from one connection removes it from the
+- [x] Dismiss-everywhere: `:notification/dismiss` from one connection removes it from the
       other's next snapshot
-- [ ] Backpressure: a connection that never drains drops its own frames and does not block the
+- [x] Backpressure: a connection that never drains drops its own frames and does not block the
       dispatcher — assert other connections keep receiving
 - [ ] Reconnect: a client that drops and re-`hello`s gets a snapshot consistent with the
       current `:db/rev`; interleaved deltas missed while disconnected do not corrupt the
@@ -47,11 +47,11 @@ runtime state grows without bound over a month-long process.
       an event volume well past the bound
 - [ ] Restart: a restarted core starts empty, and the session
       open before it stopped is saved and loads back in full with `/load`
-- [ ] Restart after a crash: with the lock held, recovery closes the session that just crashed
+- [x] Restart after a crash: with the lock held, recovery closes the session that just crashed
       on the first restart, however recently it was written to
 - [ ] A saved session continued before a crash has its new turns extracted at the next startup
 - [ ] An overdue repeating task fires once, not once per missed interval
-- [ ] Session switch under two clients: `/load` from one connection replaces the conversation
+- [x] Session switch under two clients: `/load` from one connection replaces the conversation
       in the other's next snapshot rather than leaving it rendering the old session
 - [ ] Projection: `project-for-client` returns only the keys it lists, including
       `:session/current` and `:sessions/saved`; the result encodes to transit even while a
@@ -84,7 +84,7 @@ runtime state grows without bound over a month-long process.
 - [ ] A reminder that comes due with no client attached is recorded in runtime state and
       surfaces on the next `:client/hello` — recorded, not pushed; no OS notification is
       expected
-- [ ] A slow or wedged client degrades only itself; the other client's conversation continues
+- [x] A slow or wedged client degrades only itself; the other client's conversation continues
       at full speed
 
 ### Integration

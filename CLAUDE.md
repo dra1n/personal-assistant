@@ -41,6 +41,14 @@ fragment (`app-tui/resources/app-tui.edn`).
   run in a `future` and dispatch their result. The active session, or anything
   else, may have changed by the time it arrives.
 
+## Running
+
+    bin/ada             # core and terminal client in one process
+    clojure -M:daemon   # the core alone, for clients to connect to
+
+One core per `PA_HOME`: a second, a REPL's included, is refused. To run one beside
+another, give it its own `PA_HOME`.
+
 ## Tests
 
     bin/test            # every module

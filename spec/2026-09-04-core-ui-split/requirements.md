@@ -130,7 +130,7 @@ honest.
     socket, because one transport serves both a local desktop client and (later, over the
     network) a phone.
 13. **One discovery file, not two.** `<PA_HOME>/daemon.edn` carries `{:pid :port :started-at
-    :protocol-version}` and doubles as the single-instance lock, so a pidfile and a port file cannot
+    :protocol-version :secret}`, readable by its owner only, and doubles as the single-instance lock, so a pidfile and a port file cannot
     skew. Local clients fall back to it; non-co-located clients get explicit host/port/secret
     in their own config, and both paths go through one connect function now so a second one
     does not appear later.

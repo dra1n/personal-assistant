@@ -2,6 +2,7 @@
   (:require [clojure.test :refer [deftest is testing]]
             [integrant.core :as ig]
             [pa.config :as config]
+            [pa.instance]
             [pa.logging]
             [pa.observability]
             [pa.runtime.clients]
