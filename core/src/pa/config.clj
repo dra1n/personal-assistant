@@ -5,9 +5,10 @@
   Two custom value sources, combined per value in system.edn with #or so the
   precedence is explicit where each setting is declared:
 
-    #env X      — the real process environment, falling back to a gitignored
-                  .env file in the working directory (KEY=VALUE lines, dev-time).
-                  The JVM cannot mutate its environment, so .env is consulted
+    #env X      — the real process environment, falling back to .env files of
+                  KEY=VALUE lines: a gitignored one in the working directory
+                  (dev-time), then <PA_HOME>/.env, which is read however the core
+                  is started. The JVM cannot mutate its environment, so .env is consulted
                   at config-read time only — it never becomes a real env var.
     #setting P  — get-in path P into the user's <PA_HOME>/config.edn, which is
                   itself read through aero (bootstrapped from a template by
@@ -52,6 +53,11 @@
 
 ;; Override aero's built-in #env reader: real environment wins, .env (passed
 ;; through aero's reader opts by system-config) fills the gaps.
+(defn load-dotenvs
+  "The variables of the .env files in dirs. The first directory to have one wins."
+  [dirs]
+  (transduce (map #(load-dotenv (io/file % ".env"))) (completing #(merge %2 %1)) {} dirs))
+
 (defmethod aero/reader 'env [{:keys [dotenv]} _ value]
   (or (System/getenv (str value))
       (get dotenv (str value))))
@@ -90,7 +96,7 @@
   "The core's config, with each of the named resources merged over it in turn. An
   app passes the fragment that declares its own components."
   [& fragments]
-  (let [dotenv (load-dotenv ".env")
+  (let [dotenv (load-dotenvs ["." (fs/pa-home)])
         opts   {:dotenv   dotenv
                 :settings (load-settings (str (fs/pa-home) "/config.edn") dotenv)}]
     (into {}

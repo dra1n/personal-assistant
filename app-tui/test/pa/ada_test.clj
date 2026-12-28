@@ -12,10 +12,11 @@
 (def ^:dynamic *home* nil)
 
 (defn- ada [& args]
-  (let [env (merge (into {} (System/getenv)) {"PA_HOME"            (str *home*)
-                                                   ;; Never a real model.
-                                                   "LLM_PROVIDER"       "openai"
-                                                   "OPENAI_BASE_URL"    "http://127.0.0.1:1"})]
+  (let [env (assoc (dissoc (into {} (System/getenv)) "OPENAI_MODEL")
+                   "PA_HOME"         (str *home*)
+                   ;; Never a real model.
+                   "LLM_PROVIDER"    "openai"
+                   "OPENAI_BASE_URL" "http://127.0.0.1:1")]
     (apply shell/sh "../bin/ada" (concat args [:env env]))))
 
 (use-fixtures :each
@@ -56,6 +57,13 @@
            ((juxt :exit :out) (ada "stop"))))
     (is (not (alive? pid)))
     (is (= 1 (:exit (ada "status"))))))
+
+(deftest variables-in-the-homes-env-file-reach-the-core
+  (spit (io/file *home* ".env") "OPENAI_MODEL=from-the-home\n")
+  (is (= 0 (:exit (ada "start"))))
+  (let [{:keys [hello quit!]} (client/connect! (client/local-address *home*))]
+    (is (= "from-the-home" (:llm/model hello)))
+    (quit!)))
 
 (deftest a-core-that-cannot-start-says-why
   (spit (io/file *home* "config.edn") "{:llm {")

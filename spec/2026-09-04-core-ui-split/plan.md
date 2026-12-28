@@ -219,8 +219,8 @@ The one place the daemon changes user-visible semantics rather than plumbing.
       starting
 - [x] `ada install-agent` / `uninstall-agent` — builds the jar, copies it to `<PA_HOME>/app` and
       registers a LaunchAgent that runs that copy, never the checkout. launchd does not see the
-      shell's variables, so the agent reads `<PA_HOME>/.env`, and installing lists the variables
-      to put there. `ada stop` on a core launchd keeps running says how to stop it for real
+      shell's variables, so installing lists the variables to put in `<PA_HOME>/.env`, which
+      the core reads however it is started. `ada stop` on a core launchd keeps running says how to stop it for real
 - [x] The transport stays plain http-kit, so assets can later be served from the same port
 - [x] Tests: `bin/ada` with real cores, including a stale file, two starts at once and a core that
       cannot start

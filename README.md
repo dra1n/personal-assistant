@@ -39,6 +39,18 @@ ada install-agent   # start it at login and keep it running (macOS)
 The core keeps the code, configuration and environment variables it was started with. After
 changing any of them, `ada stop`, and the next `ada` starts it afresh.
 
+### API keys
+
+The core takes `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and any variable that `config.edn` refers to
+with `#env` from the environment, or else from `~/.config/personal-assistant/.env`:
+
+```sh
+OPENAI_API_KEY=sk-...
+```
+
+Make that file readable only by you: `chmod 600 ~/.config/personal-assistant/.env`. A `.env` in
+this checkout is read too, and wins over it.
+
 ### In one process
 
 ```sh

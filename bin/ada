@@ -205,7 +205,7 @@ plist_text() {
     <string>-cp</string><string>$(xml "$home/app/ada.jar")</string>
     <string>clojure.main</string><string>-m</string><string>pa.daemon</string><string>--quiet</string>
   </array>
-  <!-- Where .env is read from. -->
+  <!-- Rather than /, where launchd would start it. -->
   <key>WorkingDirectory</key><string>$(xml "$home")</string>
   <key>EnvironmentVariables</key>
   <dict>

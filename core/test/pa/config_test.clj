@@ -19,6 +19,17 @@
                  "malformed-line\n"))))
     (is (= {} (config/parse-dotenv "")))))
 
+(deftest dotenv-files-are-read-in-order
+  (let [dirs (repeatedly 3 #(.toFile (java.nio.file.Files/createTempDirectory
+                                      "pa-dotenv-" (make-array java.nio.file.attribute.FileAttribute 0))))
+        [project home without] dirs]
+    (try
+      (spit (io/file project ".env") "BOTH=project\nPROJECT=1\n")
+      (spit (io/file home ".env") "BOTH=home\nHOME_ONLY=2\n")
+      (is (= {"BOTH" "project" "PROJECT" "1" "HOME_ONLY" "2"}
+             (config/load-dotenvs [project without home])))
+      (finally (doseq [dir dirs, f (reverse (file-seq dir))] (io/delete-file f))))))
+
 (defn- read-config-str
   ([s dotenv] (read-config-str s dotenv {}))
   ([s dotenv settings]
