@@ -107,6 +107,11 @@
   [db event]
   (update db :app/exits-waiting (fnil conj []) event))
 
+(defn begin-shutdown
+  "The process is ending, and closes the open session itself."
+  [db]
+  (assoc db :app/stopping? true))
+
 (defn clear-exits-waiting [db]
   (assoc db :app/exits-waiting []))
 

@@ -169,9 +169,8 @@ Settled with the user on 2026-12-25, before any code depended on them.
 7. **Input history is capped at 50 entries in memory**, the number already loaded at startup,
    and is sent whole. `:history/page` is dropped: nothing would call it.
 8. **`:session/extract` is dropped, and `:session/hello` is `:client/hello`.** Closing a session
-   extracts it, and only `ada stop` waits for that. `:app/quit-ready?` stays until the TUI is a
-   client (Group 7), because the in-process TUI quits on it; until then it is simply not
-   projected.
+   extracts it, and only `ada stop` waits for that. `:app/quit-ready?` stayed until the TUI became
+   a client (Group 7), and is gone.
 9. **Client and core share a small module, `protocol/`**: `pa.protocol`, `pa.state.queries` and
    the pure part of command-line parsing. It depends on neither side and is written as `.cljc`,
    because web and mobile clients will most likely be ClojureScript. `ui-tui` depending on
@@ -222,8 +221,9 @@ something this spec assumed when it was written.
 - **launchd may kill the core mid-shutdown.** Stopping extracts and names the open session and
   waits up to 120 s. launchd sends SIGKILL after `ExitTimeOut`, so the LaunchAgent has to set
   it higher than that.
-- **`pa.runtime.dispatcher/ig/halt-key!` reads `:app/quit-ready?`** to avoid extracting twice.
-  Removing the key from the db needs a replacement for that check.
+- **`pa.runtime.dispatcher/ig/halt-key!` read `:app/quit-ready?`** to avoid extracting twice.
+  `:app/stopping?` replaces it: once the process is ending, the last client leaving no longer
+  closes the session as well.
 - **Trimming `:conversation` changes what the model sees.** The prompt is built from it
   (`pa.llm.prompt`). Extraction and naming are safe, because they read the session's log.
 - **Overdue repeating tasks fire once per missed interval.** `advance-task!` adds a single

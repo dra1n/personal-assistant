@@ -14,5 +14,5 @@
                                (str module "/" dir))
                  :target-dir classes})
     ;; Compiled, so that starting does not take several seconds longer.
-    (b/compile-clj {:basis basis :class-dir classes :ns-compile '[pa.daemon pa.app-tui]})
+    (b/compile-clj {:basis basis :class-dir classes :ns-compile '[pa.daemon pa.ui.core]})
     (b/uber {:basis basis :class-dir classes :uber-file "target/ada.jar"})))

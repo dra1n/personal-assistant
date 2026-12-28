@@ -15,27 +15,38 @@ See [PROJECT.md](PROJECT.md) for the full vision, architecture decisions, and ro
 
 ## Running
 
-Start the app:
+```sh
+bin/ada
+```
+
+This opens the assistant in the terminal, and first starts its core in the background if it is
+not running. To run `ada` from any directory, link `bin/ada` into a directory on your `PATH`.
+
+Run it in as many terminals as you like: they all show the same conversation. `Ctrl+C` or
+`/quit` closes that terminal only. The core keeps running, so reminders still come due, and
+the session is saved when the last terminal quits. Opening one after that starts a new
+session.
+
+```sh
+ada status
+ada logs
+ada stop            # saves the open session first
+ada start           # the core alone, in the background
+ada daemon          # the core alone, in the foreground
+ada install-agent   # start it at login and keep it running (macOS)
+```
+
+The core keeps the code, configuration and environment variables it was started with. After
+changing any of them, `ada stop`, and the next `ada` starts it afresh.
+
+### In one process
 
 ```sh
 clojure -M:run
 ```
 
-Press `Ctrl+C` to quit. `bin/ada` does the same from any directory; link it into your `PATH`.
-
-### As a daemon
-
-The core can also run on its own, for clients to connect to. The terminal client does not
-connect to it yet, so stop one before opening the other.
-
-```sh
-ada start           # in the background
-ada status
-ada logs
-ada stop            # saves the open session first
-ada daemon          # in the foreground
-ada install-agent   # start at login and keep running (macOS)
-```
+runs the core and the terminal client together, for development. It needs a core of its own, so
+stop a running one first, or set `PA_HOME` to another directory.
 
 ### Portal (data inspector)
 
@@ -95,7 +106,7 @@ bin/test core    # one
 protocol/      — what the core and its clients share (.cljc)
 core/          — the assistant itself, without a UI
 ui-tui/        — the terminal client
-app-tui/       — core and terminal client in one process; REPL helpers in dev/
+app-tui/       — both in one process, for development; REPL helpers in dev/
 test-runner/   — finds and runs a module's tests
 spec/          — feature specs, plans, validation checklists
 deps.edn       — runs the app and the REPL from here; each module has its own

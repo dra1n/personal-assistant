@@ -295,10 +295,12 @@
 ;; Nobody is coming back. Whoever connects after this finds an empty conversation.
 (registry/reg-handler :session/unattended
                       (fn [{:keys [db event]}]
-                        (if (= (:absence/id event) (:id (queries/absence db)))
+                        (if (and (= (:absence/id event) (:id (queries/absence db)))
+                                 ;; Both would extract it.
+                                 (not (queries/stopping? db)))
                           (let [db' (tr/end-session-with-turn db)]
                             (if (queries/turn-in-flight? db)
                               {:db db'}
                               (leave-session db')))
-                          ;; Someone came back.
+                          ;; Someone came back, or shutting down closes it.
                           {})))

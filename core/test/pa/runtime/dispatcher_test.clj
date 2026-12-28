@@ -100,12 +100,11 @@
       (is (nil? (async/poll! ch))))))
 
 ;; ---------------------------------------------------------------------------
-;; Shutdown-extraction fallback (see pa.ui.app's :app/quit-requested / ctrl+c
-;; for the primary, UI-driven path this backstops)
+;; Stopping closes the open session
 ;; ---------------------------------------------------------------------------
 
-(deftest halt-key-runs-extraction-when-not-already-quit-ready
-  (testing "dispatches :extraction/run as a fallback when no ctrl+c quit ran it first"
+(deftest halt-key-runs-extraction
+  (testing "once, and waits for it"
     (let [d        (start-dispatcher)
           received (atom [])
           ;; Stand in for the real handler: record the call and still deliver
@@ -116,16 +115,3 @@
                        {:dispatch {:event/type :extraction/done :done (:done event)}}))]
       (stop-dispatcher d)
       (is (= 1 (count @received))))))
-
-(deftest halt-key-skips-extraction-when-already-quit-ready
-  (testing "does not re-dispatch :extraction/run when a prior ctrl+c quit already ran it
-            (re-running would duplicate LLM calls and memory/wisdom writes)"
-    (let [d        (start-dispatcher)
-          received (atom [])
-          _        (registry/reg-handler :extraction/run
-                     (fn [{:keys [event]}]
-                       (swap! received conj event)
-                       {:dispatch {:event/type :extraction/done :done (:done event)}}))]
-      (reset! db/db (assoc db/initial-db :app/quit-ready? true))
-      (stop-dispatcher d)
-      (is (empty? @received)))))

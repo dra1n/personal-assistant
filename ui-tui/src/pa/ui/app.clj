@@ -7,7 +7,10 @@
     {:db           latest runtime state snapshot, as clients get it
                    (pa.state.projection)
      :db-ch        core.async channel of further snapshots
-     :dispatch!    runtime dispatch fn — the UI's only way to push events in
+     :send!        sends the core an event; false if there is no connection
+     :link-ch      core.async channel of what happens to the connection
+     :offline?     whether it is lost, and being tried again
+     :exit-message why the program ended, when it was not asked to
      :ti           charm text-input component — the canonical input buffer
                    with cursor position and readline-style editing (←/→,
                    ctrl+a/e, alt+f/b word hops, ctrl+w/k/u kill keys)
@@ -29,8 +32,6 @@
      :focus        :input | :conversation | :logs — the highlighted region
      :log-ch       core.async channel feeding :log/appended messages
      :width :height terminal dimensions, tracked from :window-size
-     :quitting?    ctrl+c was pressed once — shutdown extraction is running
-                   with the log panel forced open; a second ctrl+c force-quits}
 
   Three focusable regions: the input (where typing lands), the conversation,
   and the log panel. The focused region gets a thick border and is the target
@@ -127,15 +128,20 @@
 (def ^:private own-commands
   [{:command "quit" :description "Quit (also Ctrl+C)" :hint "" :arg-spec {:kind :none}}])
 
+(defn- with-own-commands [commands]
+  (sort-by :command (into own-commands commands)))
+
 (defn init
   "Return a charm init fn. Returns the initial model plus the startup commands."
-  [{:keys [db db-ch watch-cmd dispatch! log-ch watch-log-cmd delta-ch watch-delta-cmd llm-model
+  [{:keys [db db-ch watch-cmd send! link-ch watch-link-cmd log-ch watch-log-cmd delta-ch watch-delta-cmd llm-model
            commands resources]}]
   (fn []
     [(-> {:db           db
           :llm-model    llm-model
           :db-ch        db-ch
-          :dispatch!    dispatch!
+          :send!        send!
+          :link-ch      link-ch
+          :offline?     false
           :log-ch       log-ch
           :delta-ch     delta-ch
           :logs         []
@@ -145,7 +151,7 @@
           :input        ""
           :cursor       0
           :selector     selector/initial
-          :commands     (sort-by :command (into own-commands commands))
+          :commands     (with-own-commands commands)
           :resources    resources
           :nav/index    nil
           :nav/draft    ""
@@ -158,20 +164,32 @@
           :log-viewport (vp/viewport "")}
          refresh-conversation
          refresh-logs)
-     (charm/batch (enable-bracketed-paste-cmd) watch-cmd watch-log-cmd watch-delta-cmd)]))
+     (charm/batch (enable-bracketed-paste-cmd) watch-cmd watch-log-cmd watch-delta-cmd watch-link-cmd)]))
 
 ;; ---------------------------------------------------------------------------
 ;; Update
 ;; ---------------------------------------------------------------------------
 
-(defn- dispatch-cmd
-  "A charm command that pushes an event into the runtime. The command
-  produces no follow-up charm message (returns nil)."
-  [dispatch! event]
+(defn- send-cmd
+  "A charm command that sends the core an event. unsent, if given, is the message
+  that follows when it could not be sent."
+  [send! event & [unsent]]
   (charm/cmd
    (fn []
-     (dispatch! event)
-     nil)))
+     (when-not (send! event)
+       unsent))))
+
+;; Shown as a notification, so that it has a place on the screen. The next state from
+;; the core replaces it, once there is one.
+(defn- show-offline [db]
+  (update db :notifications/pending
+          #(into [{:id      ::offline
+                   :type    :connection/lost
+                   :payload {:text "Lost the connection to the core. Trying again…"}}]
+                 %)))
+
+(defn- hide-offline [db]
+  (update db :notifications/pending (partial filterv #(not= ::offline (:id %)))))
 
 ;; --- input buffer (charm text-input component) -------------------------------
 ;;
@@ -260,7 +278,7 @@
 ;;
 ;; The overlay is a thin client: while open it reads the registry and edits only
 ;; the UI-local buffer + its own ephemeral selection state (:selector), never
-;; dispatching a runtime event. open? is derived from the buffer, so its keys are
+;; sending the core an event. open? is derived from the buffer, so its keys are
 ;; intercepted in update-model ahead of history navigation and the text path.
 
 (defn- selector-open? [model]
@@ -291,27 +309,36 @@
        nil]
       [model nil])))
 
-(defn- request-quit
-  "Don't tear the UI down yet: request a quit with the log panel forced open, so the
-  shutdown extraction the request triggers logs visibly here instead of only in the
-  file log. The charm program only actually quits once that extraction flips
-  :app/quit-ready? in db (see the :runtime/db-updated branch of update-model)."
-  [model]
-  [(-> model
-       (assoc :quitting? true :logs-open? true :focus :logs)
-       refresh-conversation
-       refresh-logs)
-   (dispatch-cmd (:dispatch! model) {:event/type :app/quit-requested})])
-
 (defn update-model [model message]
   (cond
-    ;; A second ctrl+c while a requested quit is in flight forces an immediate one,
-    ;; as an escape hatch.
-    (and (msg/key-press? message) (msg/key-match? message "ctrl+c") (:quitting? model))
+    ;; Leaves the core running. It closes the session if this was the last client.
+    (and (msg/key-press? message) (msg/key-match? message "ctrl+c"))
     [model charm/quit-cmd]
 
-    (and (msg/key-press? message) (msg/key-match? message "ctrl+c"))
-    (request-quit model)
+    (= :connection/lost (:type message))
+    [(refresh-conversation (-> model (assoc :offline? true) (update :db show-offline)))
+     (subscribe/watch-link-cmd (:link-ch model))]
+
+    ;; The state came ahead of this, as any other does. The core may be another one,
+    ;; with other commands.
+    (= :connection/restored (:type message))
+    (let [{:keys [commands resources] :as hello} (:hello message)]
+      [(refresh-conversation (-> model
+                                 (assoc :offline?  false
+                                        :streaming ""
+                                        :commands  (with-own-commands commands)
+                                        :resources resources
+                                        :llm-model (:llm/model hello))
+                                 (update :db hide-offline)))
+       (subscribe/watch-link-cmd (:link-ch model))])
+
+    (= :connection/refused (:type message))
+    [(assoc model :exit-message (:message message)) charm/quit-cmd]
+
+    ;; What was typed did not get through. Put it back, unless something new has been
+    ;; typed since.
+    (= :input/unsent (:type message))
+    [(cond-> model (str/blank? (:input model)) (splice-input (:text message))) nil]
 
     ;; --- command selector keys (only while open; before history/focus/submit) -
     (and (selector-open? model) (not (:pasting? model)) (msg/key-match? message :up))
@@ -333,13 +360,8 @@
     ;; preview is cleared (its text, if any, is now a committed turn); a
     ;; snapshot that left the conversation untouched (a reminder firing, a
     ;; memory stored) must not wipe a live preview.
-    ;; The ctrl+c-triggered extraction (above) flips :app/quit-ready? once it
-    ;; finishes — only then does the charm program actually quit.
-    (and (= :runtime/db-updated (:type message)) (:app/quit-ready? (:db message)))
-    [model charm/quit-cmd]
-
     (= :runtime/db-updated (:type message))
-    (let [new-db        (:db message)
+    (let [new-db        (cond-> (:db message) (:offline? model) show-offline)
           conv-changed? (not= (:conversation new-db) (:conversation (:db model)))]
       [(refresh-conversation
         (cond-> (assoc model :db new-db)
@@ -384,7 +406,7 @@
     ;; subscription, like every other runtime transition.
     (and (msg/key-press? message) (msg/key-match? message "ctrl+x"))
     (if (seq (queries/notifications (:db model)))
-      [model (dispatch-cmd (:dispatch! model) {:event/type :notifications/clear})]
+      [model (send-cmd (:send! model) {:event/type :notifications/clear})]
       [model nil])
 
     ;; Bracketed paste — :paste-start marks the beginning of pasted content.
@@ -437,12 +459,17 @@
           [(focus-input model) nil]
 
           (= "/quit" text)
-          (request-quit cleared)
+          [cleared charm/quit-cmd]
+
+          ;; Kept until there is someone to send it to.
+          (:offline? model)
+          [model nil]
 
           ;; A message or a command: the core decides which.
           :else
           [(refresh-conversation cleared)
-           (dispatch-cmd (:dispatch! model) {:event/type :input/submitted :text text})])))
+           (send-cmd (:send! model) {:event/type :input/submitted :text text}
+                     {:type :input/unsent :text text})])))
 
     ;; Alt+Enter — manual newline: insert \n at the cursor without submitting.
     ;; (Shift+Enter is not detectable in charm.clj on standard terminals.)

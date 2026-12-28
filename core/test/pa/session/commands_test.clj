@@ -114,6 +114,14 @@
   [{:event/type :user/message :content "old question"}
    {:event/type :assistant/response :content "old answer"}])
 
+(defn- request-quit!
+  "What stopping the process does. Returns the promise it waits on."
+  []
+  (let [done (promise)]
+    (*dispatch!* {:event/type :extraction/run :done done})
+    done))
+(defn- quit! [] (is (= :ok (deref (request-quit!) 5000 nil))))
+
 ;; --- /save ------------------------------------------------------------------
 
 (deftest save-is-a-checkpoint
@@ -157,8 +165,7 @@
     (say! "more")
     (is (= ["hello" "ok" "more" "ok"] (logged (:session/dir (current)))))
     (is (= 2 (count (session/saved-dirs *root*))))
-    (*dispatch!* {:event/type :app/quit-requested})
-    (is (eventually #(:app/quit-ready? (db/current-db))))
+    (quit!)
     (is (= "taken" (:session/title (session/read-metadata (:session/dir (current)))))
         "quitting leaves the chosen name alone")))
 
@@ -291,11 +298,6 @@
 
 ;; --- quitting ---------------------------------------------------------------
 
-(defn- quit-ready? [] (:app/quit-ready? (db/current-db)))
-(defn- quit! []
-  (*dispatch!* {:event/type :app/quit-requested})
-  (is (eventually quit-ready?)))
-
 (deftest quitting-extracts-then-saves
   (say! "hello")
   (reset! (:extract-reply *llm*)
@@ -363,11 +365,10 @@
     (reset! (:extract-gate *llm*) gate)
     (command! "new" "")
     (is (eventually #(queries/sessions-closing? (db/current-db))))
-    (*dispatch!* {:event/type :app/quit-requested})
-    (Thread/sleep 100)
-    (is (not (quit-ready?)))
-    (deliver gate :go)
-    (is (eventually quit-ready?))
+    (let [done (request-quit!)]
+      (is (= ::waiting (deref done 100 ::waiting)))
+      (deliver gate :go)
+      (is (= :ok (deref done 5000 nil))))
     (is (= 1 (count (session/saved-dirs *root*))))))
 
 (deftest a-save-that-fails-does-not-block-the-exit
@@ -491,7 +492,6 @@
   (settle!)
   (is (some? (current)) "while another is connected nothing closes")
   (is (= ["hello" "ok"] (said)))
-  (is (not (:app/quit-ready? (db/current-db))))
   (leave! :b true)
   (is (closed?))
   (is (= 1 (count @(:extractions *llm*))))
@@ -581,3 +581,16 @@
     (join! :a)
     (settle!)
     (is (= 1 (count (queries/notifications (db/current-db)))))))
+
+(deftest stopping-right-after-the-last-client-quit-closes-the-session-once
+  (dotimes [n 20]
+    (join! n)
+    (say! "hello")
+    ;; Whichever of the two gets to it first.
+    (leave! n true)
+    (quit!)
+    (is (= (inc n) (count @(:extractions *llm*)) (count (saved-dirs))))
+    (is (empty? (session/provisional-dirs *root*)))
+    ;; The next process.
+    ((:switch! *store*) nil)
+    (reset! db/db db/initial-db)))

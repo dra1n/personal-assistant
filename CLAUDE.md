@@ -9,10 +9,11 @@ say what is being built. Read the relevant phase spec before changing its code.
     protocol/   what core and its clients share; depends on neither, all .cljc
     core/       the assistant, with no UI library on its classpath
     ui-tui/     the terminal client
-    app-tui/    core and terminal client in one process, and dev/
+    app-tui/    both in one process, for development, and dev/
 
-Core never requires a UI namespace. `ui-tui` still depends on `core`, only until
-Phase 11 makes it a protocol client: do not add to what it requires from there.
+Core never requires a UI namespace, and `ui-tui` never requires core: it knows only
+what the protocol carries. Each module's tests run without the other, so a require
+that crosses the line fails there.
 Core's components are in `core/resources/system.edn`; an app adds its own in a
 fragment (`app-tui/resources/app-tui.edn`).
 
@@ -43,11 +44,13 @@ fragment (`app-tui/resources/app-tui.edn`).
 
 ## Running
 
-    bin/ada             # core and terminal client in one process
-    bin/ada daemon      # the core alone, for clients to connect to
+    bin/ada             # a terminal client; starts the core if none is running
+    bin/ada daemon      # the core alone, in the foreground
+    clojure -M:run      # both in one process, as the REPL has them
     bin/ada help        # start, status, stop, logs, install-agent
 
-One core per `PA_HOME`: a second, a REPL's included, is refused. To run one beside
+The core keeps running when clients quit, with the code and environment it started
+with: `ada stop` before trying a change to it. One core per `PA_HOME`: a second, a REPL's included, is refused. To run one beside
 another, give it its own `PA_HOME`.
 
 ## Tests

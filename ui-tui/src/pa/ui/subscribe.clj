@@ -28,3 +28,10 @@
     (fn []
       (when-let [delta (async/<!! delta-ch)]
         {:type :llm/delta :delta delta}))))
+
+(defn watch-link-cmd
+  "Emits what pa.ui.core reports about the connection, as it is:
+  {:type :connection/lost}, {:type :connection/restored :hello <value>} or
+  {:type :connection/refused :message <text>}."
+  [link-ch]
+  (charm/cmd (fn [] (async/<!! link-ch))))

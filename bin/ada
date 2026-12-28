@@ -30,7 +30,7 @@ usage() {
   cat <<TEXT
 Usage: ada [command]
 
-  (none)           open the assistant in this terminal
+  (none)           open the assistant in this terminal, starting the core if needed
   daemon           run the core in the foreground, without a user interface
   start            run the core in the background, unless it is running
   status           say whether the core is running
@@ -293,7 +293,7 @@ uninstall_agent() {
 }
 
 case "${1:-}" in
-  "")              run -M:run ;;
+  "")              start && run -M:tui ;;
   daemon)          shift; run -M:daemon "$@" ;;
   start)           start && status ;;
   status)          status ;;

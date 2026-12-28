@@ -2,8 +2,6 @@
 ;; components; see the note on :logging there.
 {:pa.ui/terminal {:logging    #ig/ref :pa.logging/timbre
                   :clients    #ig/ref :pa.runtime/clients
-                  :dispatcher #ig/ref :pa.runtime/dispatcher
-                  :streams    #ig/ref :pa.runtime/streams
                   ;; Not read: recovery takes every open session it finds for a
                   ;; crashed one, so nobody may start one before it has looked.
                   :recovery   #ig/ref :pa.session/recovery}}

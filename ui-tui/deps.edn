@@ -1,13 +1,9 @@
-;; The terminal client.
+;; The terminal client. It knows the core only through the protocol, so nothing of the
+;; core belongs here.
 {:paths ["src"]
 
  :deps {pa/protocol                {:local/root "../protocol"}
-        ;; Temporary: goes when the TUI becomes a protocol client (Phase 11,
-        ;; Group 7). Do not add to what is required from it.
-        pa/core                    {:local/root "../core"}
         org.clojure/clojure        {:mvn/version "1.12.0"}
-        integrant/integrant        {:mvn/version "1.0.1"}
-        com.taoensso/timbre        {:mvn/version "6.8.0"}
         org.clojure/core.async     {:mvn/version "1.8.741"}
         de.timokramer/charm.clj    {:mvn/version "0.2.71"}
         io.github.nextjournal/markdown {:mvn/version "0.7.225"}}

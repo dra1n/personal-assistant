@@ -5,7 +5,12 @@
  :deps {pa/app-tui {:local/root "app-tui"}}
 
  :aliases
- {;; SQLite is a native library, which newer JVMs warn about.
+ {;; The terminal client, which needs a core to connect to: use bin/ada. Without
+  ;; native access JLine gets no real terminal.
+  :tui   {:main-opts ["-m" "pa.ui.core"]
+          :jvm-opts  ["--enable-native-access=ALL-UNNAMED"]}
+
+  ;; Both in one process, for development. SQLite needs native access too.
   :run   {:main-opts ["-m" "pa.app-tui"]
           :jvm-opts  ["--enable-native-access=ALL-UNNAMED"]}
 

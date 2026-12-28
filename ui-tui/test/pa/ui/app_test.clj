@@ -27,7 +27,7 @@
   "An initialised model sized to a terminal with `n` turns of content, so the
   conversation overflows the viewport."
   [n]
-  (let [[m0 _] ((app/init {:db-ch nil :watch-cmd nil :dispatch! identity}))
+  (let [[m0 _] ((app/init {:db-ch nil :watch-cmd nil :send! (constantly true)}))
         [m1 _] (app/update-model m0 {:type :window-size :width 40 :height 30})
         turns  (vec (for [i (range n) role [:user :assistant]]
                       {:role role :content (str (name role) " " i)}))
@@ -61,61 +61,63 @@
       (is (= "x" (:input m)) "alt+a does not append"))))
 
 ;; ---------------------------------------------------------------------------
-;; ctrl+c shutdown sequence
-;;
-;; ctrl+c no longer tears the UI down directly: it requests a quit (with the
-;; log panel forced open, so the shutdown extraction that request triggers is
-;; visible here instead of only in the file log) and waits for db to report
-;; :app/quit-ready? before actually issuing charm/quit-cmd. A second ctrl+c
-;; is the escape hatch if that never arrives.
+;; Quitting, and losing the connection
 ;; ---------------------------------------------------------------------------
 
-(deftest ctrl-c-requests-quit-with-panel-open-instead-of-quitting-immediately
-  (testing "first ctrl+c opens the log panel, marks :quitting?, and dispatches
-            :app/quit-requested rather than returning charm/quit-cmd directly"
-    (let [events   (atom [])
-          [base _] ((app/init {:db-ch nil :watch-cmd nil :dispatch! #(swap! events conj %)}))
-          [m cmd]  (app/update-model base (msg/key-press "c" :ctrl true))]
-      (is (true? (:quitting? m)))
-      (is (true? (:logs-open? m)))
-      (is (= :logs (:focus m)))
-      (is (not= charm/quit-cmd cmd) "does not quit yet — extraction hasn't run")
-      ((:fn cmd))
-      (is (= [{:event/type :app/quit-requested}] @events)))))
+(defn- app [& {:as opts}]
+  (first ((app/init (merge {:send! (constantly true) :commands commands} opts)))))
 
-(deftest slash-quit-is-ctrl-c
-  (let [events   (atom [])
-        [base _] ((app/init {:db-ch nil :watch-cmd nil :dispatch! #(swap! events conj %)}))
-        [m cmd]  (app/update-model (assoc base :input "/quit ") (msg/key-press :enter))]
-    (is (true? (:quitting? m)))
-    (is (= "" (:input m)))
-    ((:fn cmd))
-    (is (= [{:event/type :app/quit-requested}] @events) "nothing is sent to the core as text")))
+(defn- step [model message] (first (app/update-model model message)))
 
-(deftest second-ctrl-c-force-quits-without-waiting-on-extraction
-  (testing "ctrl+c while already :quitting? is the escape hatch: quit now,
-            no further dispatch"
-    (let [events   (atom [])
-          [base _] ((app/init {:db-ch nil :watch-cmd nil :dispatch! #(swap! events conj %)}))
-          quitting (assoc base :quitting? true)
-          [m cmd]  (app/update-model quitting (msg/key-press "c" :ctrl true))]
-      (is (= quitting m) "model is otherwise untouched")
-      (is (= charm/quit-cmd cmd))
-      (is (empty? @events)))))
+(deftest quitting-is-immediate
+  (testing "the core does what is left to do, so there is nothing to wait for"
+    (doseq [[model key] [[(app) (msg/key-press "c" :ctrl true)]
+                         [(assoc (app) :input "/quit ") (msg/key-press :enter)]
+                         [(assoc (app) :input "/quit " :offline? true) (msg/key-press :enter)]]]
+      (is (= charm/quit-cmd (second (app/update-model model key)))))))
 
-(deftest quit-ready-db-snapshot-quits-the-program
-  (testing "once shutdown extraction flips :app/quit-ready?, the next runtime
-            snapshot quits the charm program instead of refreshing the view"
-    (let [[base _] ((app/init {:db-ch nil :watch-cmd nil :dispatch! identity}))
-          [m cmd]  (app/update-model base {:type :runtime/db-updated
-                                           :db   {:app/quit-ready? true}})]
-      (is (= base m) "nothing left to render — model passes through untouched")
-      (is (= charm/quit-cmd cmd)))))
+(def ^:private a-state
+  {:conversation [{:role :user :content "hi"}] :turn/in-flight? true
+   :notifications/pending [{:id "n1" :type :reminder :payload {:text "stretch"}}]})
+
+(deftest a-lost-connection-is-shown-until-there-is-another
+  (let [lost     (-> (app) (step {:type :runtime/db-updated :db a-state})
+                     (assoc :streaming "half a rep")
+                     (step {:type :connection/lost}))
+        hello    {:llm/model "new-model" :resources [] :commands [{:command "new-one"}]}
+        restored (step lost {:type :connection/restored :hello hello})
+        offline? #(str/includes? (view/view %) "Lost the connection")]
+    (is (offline? lost))
+    (is (= (:conversation a-state) (get-in lost [:db :conversation])) "what was there stays")
+    (is (offline? (step lost {:type :runtime/db-updated :db a-state}))
+        "a state from before the loss may still arrive")
+    (is (not (offline? restored)))
+    (is (= a-state (:db restored)))
+    (is (= "" (:streaming restored)))
+    (is (= "new-model" (:llm-model restored)))
+    (is (= ["new-one" "quit"] (map :command (:commands restored))))))
+
+(deftest nothing-typed-is-lost-with-the-connection
+  (testing "while it is known to be lost, Enter does nothing"
+    (let [[m cmd] (app/update-model (assoc (app) :input "hello" :offline? true) (msg/key-press :enter))]
+      (is (= "hello" (:input m)))
+      (is (nil? cmd))))
+  (testing "and when sending fails, the text comes back"
+    (let [[m cmd] (app/update-model (assoc (app :send! (constantly false)) :input "hello") (msg/key-press :enter))
+          unsent  ((:fn cmd))]
+      (is (= "" (:input m)))
+      (is (= "hello" (:input (step m unsent))))
+      (is (= "newer" (:input (step (assoc m :input "newer") unsent)))))))
+
+(deftest a-core-that-refuses-this-client-ends-it-with-the-reason
+  (let [[m cmd] (app/update-model (app) {:type :connection/refused :message "Update it."})]
+    (is (= "Update it." (:exit-message m)))
+    (is (= charm/quit-cmd cmd))))
 
 (deftest enter-sends-the-text-and-clears-the-buffer
   (testing "Enter sends what was typed, trimmed, and clears the input"
     (let [events  (atom [])
-          model   {:input "  hello world  " :dispatch! #(swap! events conj %)}
+          model   {:input "  hello world  " :send! #(swap! events conj %)}
           [m cmd] (app/update-model model (msg/key-press :enter))]
       (is (= "" (:input m)) "buffer cleared")
       (is (some? cmd) "a dispatch command is returned")
@@ -125,7 +127,7 @@
 (deftest enter-on-blank-input-is-a-no-op
   (testing "blank/whitespace input is neither dispatched nor cleared oddly"
     (let [events  (atom [])
-          [m cmd] (app/update-model {:input "   " :dispatch! #(swap! events conj %)}
+          [m cmd] (app/update-model {:input "   " :send! #(swap! events conj %)}
                                     (msg/key-press :enter))]
       (is (nil? cmd))
       (is (empty? @events))
@@ -136,7 +138,7 @@
     (doseq [text ["/markdown on" "/markdown bogus" "/nonsense foo" "what is /memory about"]]
       (let [events  (atom [])
             [_ cmd] (app/update-model {:input text :commands commands
-                                       :dispatch! #(swap! events conj %)}
+                                       :send! #(swap! events conj %)}
                                       (msg/key-press :enter))]
         ((:fn cmd))
         (is (= [{:event/type :input/submitted :text text}] @events))))))
@@ -148,7 +150,7 @@
 (defn- fresh
   "A freshly initialised model (with :selector seeded and the commands known)."
   []
-  (first ((app/init {:db-ch nil :watch-cmd nil :dispatch! identity :commands commands}))))
+  (first ((app/init {:db-ch nil :watch-cmd nil :send! (constantly true) :commands commands}))))
 
 (defn- type-str
   "Drive `model` through update-model one printable character at a time."
@@ -547,7 +549,7 @@
   (testing "submitting resets nav/index and nav/draft"
     (let [events (atom [])
           model  (assoc (model-with-history "git status")
-                        :input "hello" :dispatch! #(swap! events conj %))
+                        :input "hello" :send! #(swap! events conj %))
           [m1 _] (app/update-model model (msg/key-press :up))
           [m2 _] (app/update-model (assoc m1 :input "send me") (msg/key-press :enter))]
       (is (some? (:nav/index m1)) "precondition: navigating")
@@ -574,7 +576,7 @@
   (testing "^X dispatches :notifications/clear when the banner is showing"
     (let [events  (atom [])
           model   {:db {:notifications/pending [{:id "n1" :type :reminder :payload {:text "x"}}]}
-                   :dispatch! #(swap! events conj %)}
+                   :send! #(swap! events conj %)}
           [m cmd] (app/update-model model (msg/key-press "x" :ctrl true))]
       (is (= model m) "the model itself is untouched — clearing flows back via the db subscription")
       (is (some? cmd))
@@ -591,7 +593,7 @@
 (deftest paste-accumulates-content-with-newlines
   (testing "characters and :enter events between :paste-start and :paste-end build up the buffer"
     (let [events  (atom [])
-          m0      {:input "" :pasting? false :dispatch! #(swap! events conj %)}
+          m0      {:input "" :pasting? false :send! #(swap! events conj %)}
           [m1 _]  (app/update-model m0 (msg/key-press :paste-start))
           [m2 _]  (app/update-model m1 (msg/key-press "H"))
           [m3 _]  (app/update-model m2 (msg/key-press "i"))
@@ -613,7 +615,7 @@
 (deftest alt-enter-inserts-newline-without-submitting
   (testing "Alt+Enter (Option+Return on macOS) inserts \\n without dispatching a :user/message"
     (let [events  (atom [])
-          model   {:input "line one" :dispatch! #(swap! events conj %)}
+          model   {:input "line one" :send! #(swap! events conj %)}
           [m cmd] (app/update-model model (msg/key-press "\r" :alt true))]
       (is (= "line one\n" (:input m)) "\\n appended to buffer")
       (is (nil? cmd)                  "no command returned")
@@ -622,7 +624,7 @@
 (deftest enter-on-multiline-buffer-dispatches-full-text
   (testing "Enter on a buffer with embedded \\n sends the whole text as one event"
     (let [events  (atom [])
-          model   {:input "line one\nline two" :dispatch! #(swap! events conj %)}
+          model   {:input "line one\nline two" :send! #(swap! events conj %)}
           [m cmd] (app/update-model model (msg/key-press :enter))]
       (is (= "" (:input m)) "buffer cleared after submit")
       (is (some? cmd))
@@ -633,7 +635,7 @@
 (deftest single-line-enter-submit-regression
   (testing "single-line Enter submit path is unchanged after multiline changes"
     (let [events  (atom [])
-          [m cmd] (app/update-model {:input "hello" :dispatch! #(swap! events conj %)}
+          [m cmd] (app/update-model {:input "hello" :send! #(swap! events conj %)}
                                     (msg/key-press :enter))]
       (is (= "" (:input m)))
       ((:fn cmd))
@@ -702,7 +704,7 @@
    {:label "everything:demo://notes" :name "notes" :mime-type "text/plain"}])
 
 (defn- mention-model []
-  (first ((app/init {:db-ch nil :watch-cmd nil :dispatch! identity
+  (first ((app/init {:db-ch nil :watch-cmd nil :send! (constantly true)
                      :resources test-resources}))))
 
 (deftest mention-overlay-opens-on-at-and-filters

@@ -17,6 +17,7 @@
            [java.util.concurrent ExecutionException]))
 
 (def ^:private reply-ms 10000)
+(def ^:private quit-ms 2000)
 
 (defn- fail
   ([error message] (fail error message nil))
@@ -49,9 +50,11 @@
 
 (defn- listener
   "Puts each message on ch, and asks for the next once it has been taken, so that a
-  client which falls behind is seen to by the core. ch closes with the connection."
-  [ch]
-  (let [text (StringBuilder.)]
+  client which falls behind is seen to by the core. ch closes with the connection,
+  and closed is delivered."
+  [ch closed]
+  (let [text (StringBuilder.)
+        end! (fn [] (deliver closed true) (async/close! ch))]
     (reify WebSocket$Listener
       (onText [_ ws part last?]
         (.append text part)
@@ -61,16 +64,16 @@
             (async/put! ch message (fn [_] (.request ws 1))))
           (.request ws 1))
         nil)
-      (onClose [_ _ _ _] (async/close! ch) nil)
-      (onError [_ _ _] (async/close! ch)))))
+      (onClose [_ _ _ _] (end!) nil)
+      (onError [_ _ _] (end!)))))
 
-(defn- open-socket ^WebSocket [{:keys [url secret]} ch]
+(defn- open-socket ^WebSocket [{:keys [url secret]} ch closed]
   (try
     (-> (HttpClient/newHttpClient)
         (.newWebSocketBuilder)
         (.connectTimeout (Duration/ofSeconds 5))
         (.header "Authorization" (str "Bearer " secret))
-        (.buildAsync (URI. url) (listener ch))
+        (.buildAsync (URI. url) (listener ch closed))
         (.get))
     (catch ExecutionException e
       (let [cause (ex-cause e)]
@@ -100,7 +103,8 @@
   or throws with a message for the person."
   [address]
   (let [messages (async/chan 16)
-        socket   (open-socket address messages)
+        closed   (promise)
+        socket   (open-socket address messages closed)
         send!    (fn [message]
                    ;; One at a time: the socket refuses a second send before the
                    ;; first has finished.
@@ -118,7 +122,10 @@
        :quit!    (fn []
                    (try
                      (send! (protocol/op 1 :client/bye {}))
-                     (await-reply messages 1)
+                     ;; The core ends the connection once it has taken note. Its last
+                     ;; messages have to be read for that to be seen.
+                     (async/go-loop [] (when (async/<! messages) (recur)))
+                     (deref closed quit-ms nil)
                      ;; Lost already.
                      (catch Exception _ nil))
                    (.abort socket))})))

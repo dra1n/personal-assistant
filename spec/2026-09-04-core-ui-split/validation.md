@@ -28,12 +28,12 @@ runtime state grows without bound over a month-long process.
       other's next snapshot
 - [x] Backpressure: a connection that never drains drops its own frames and does not block the
       dispatcher — assert other connections keep receiving
-- [ ] Reconnect: a client that drops and re-`hello`s gets a snapshot consistent with the
+- [x] Reconnect: a client that drops and re-`hello`s gets a snapshot consistent with the
       current `:db/rev`; interleaved deltas missed while disconnected do not corrupt the
       rendered conversation
 - [x] No cross-client teardown: one client detaching leaves every
       other client's session untouched — the `:app/quit-ready?` regression, asserted directly
-- [ ] Boundary: `core` compiles and its full test suite passes with `de.timokramer/charm.clj`
+- [x] Boundary: `core` compiles and its full test suite passes with `de.timokramer/charm.clj`
       absent from its `deps.edn`
 - [x] Stale `daemon.edn`: a file naming a dead pid is recovered from, not fatal — the client
       starts a fresh core and overwrites it
@@ -43,32 +43,32 @@ runtime state grows without bound over a month-long process.
       quitting the last client closes the session at once but not mid-turn, a reconnect within
       10 minutes of a lost connection cancels the pending close, and a
       scheduler-raised notification survives having no clients
-- [ ] Bounded growth: `:events/recent` and `pa.state.db/trace-log` stay at their caps across
+- [x] Bounded growth: `:events/recent` and `pa.state.db/trace-log` stay at their caps across
       an event volume well past the bound
-- [ ] Restart: a restarted core starts empty, and the session
+- [x] Restart: a restarted core starts empty, and the session
       open before it stopped is saved and loads back in full with `/load`
 - [x] Restart after a crash: with the lock held, recovery closes the session that just crashed
       on the first restart, however recently it was written to
-- [ ] A saved session continued before a crash has its new turns extracted at the next startup
-- [ ] An overdue repeating task fires once, not once per missed interval
+- [x] A saved session continued before a crash has its new turns extracted at the next startup
+- [x] An overdue repeating task fires once, not once per missed interval
 - [x] Session switch under two clients: `/load` from one connection replaces the conversation
       in the other's next snapshot rather than leaving it rendering the old session
-- [ ] Projection: `project-for-client` returns only the keys it lists, including
+- [x] Projection: `project-for-client` returns only the keys it lists, including
       `:session/current` and `:sessions/saved`; the result encodes to transit even while a
       shutdown is waiting; and `:db/rev` advances exactly once per `:db` effect
-- [ ] Fan-out mults: two independent taps on the state, log, and delta mults each receive, and
+- [x] Fan-out mults: two independent taps on the state, log, and delta mults each receive, and
       the `tap>` emission Portal depends on still fires
 - [x] Server-side command parsing: raw text from a client produces the same event
       `pa.ui.app`'s `command-event` produced, and an unknown command produces
       `:command/rejected` from the core rather than the client
-- [ ] The existing suite passes unchanged in substance after the `:ui/notifications` →
+- [x] The existing suite passes unchanged in substance after the `:ui/notifications` →
       `:notifications/pending` and `:ui/history` → `:history/entries` renames
 
 ### Behaviors
 
 - [x] `ada daemon` runs the core in the foreground logging to stdout, with no UI namespace
       loaded and no terminal ownership assumed
-- [ ] `ada` with no subcommand attaches the TUI and autostarts a core when none is running,
+- [x] `ada` with no subcommand attaches the TUI and autostarts a core when none is running,
       preserving today's single-command UX
 - [x] `ada status`, `ada stop`, and `ada logs` each do something useful against a running core,
       and something legible against a stopped one
@@ -76,12 +76,12 @@ runtime state grows without bound over a month-long process.
       than appearing to do nothing
 - [x] A failed autostart prints the tail of `<PA_HOME>/logs/daemon.log` rather than
       "connection refused"
-- [ ] A version mismatch between client and core produces an actionable message, not a transit
+- [x] A version mismatch between client and core produces an actionable message, not a transit
       decode error
 - [ ] `ada stop` and a launchd stop both let the open session be extracted, named and saved
 - [ ] `ada install-agent` writes a working LaunchAgent that survives a logout/login and a
       `kill -9` of the core
-- [ ] A reminder that comes due with no client attached is recorded in runtime state and
+- [x] A reminder that comes due with no client attached is recorded in runtime state and
       surfaces on the next `:client/hello` — recorded, not pushed; no OS notification is
       expected
 - [x] A slow or wedged client degrades only itself; the other client's conversation continues
@@ -92,19 +92,28 @@ runtime state grows without bound over a month-long process.
 - [ ] **TUI in daily use over the socket**: a full conversation with tool calls and MCP
       resources works end to end over the wire; @-mention completion and the
       model name in the header come from `:client/hello`
-- [ ] Two TUIs attached to one core simultaneously: both render the same conversation, a
+- [x] Two TUIs attached to one core simultaneously: both render the same conversation, a
       message typed in one appears in the other, and quitting one leaves the other alive
-- [ ] Two TUIs and a session switch: `/load` in one is visible in the other, and the header in
+- [x] Two TUIs and a session switch: `/load` in one is visible in the other, and the header in
       both shows the session that is actually active
-- [ ] The in-process development mode runs the same client code against direct channels with no
+- [x] The in-process development mode runs the same client code against direct channels with no
       daemon, and the REPL workflow (`start` / `stop` / `reset`) still works
-- [ ] A REPL started on the daemon's `PA_HOME` is refused by the lock and says so, rather than
+- [x] A REPL started on the daemon's `PA_HOME` is refused by the lock and says so, rather than
       recovering the daemon's open session
-- [ ] `runner.clj` test auto-discovery finds and runs tests across `protocol/`,
+- [x] `runner.clj` test auto-discovery finds and runs tests across `protocol/`,
       `core/`, `ui-tui/`, and `app-tui/`
 - [ ] Portal still receives the state feed alongside the mult
-- [ ] The packaged artifact (uberjar or precomputed classpath) starts a core without resolving
+- [x] The packaged artifact (uberjar or precomputed classpath) starts a core without resolving
       deps from the working tree, and a `git checkout` mid-edit does not take the core down
+
+### Still open
+
+- Nothing has been loaded into launchd, so the three items that involve it are open: `ada stop`
+  against a managed core, a launchd stop, and the agent surviving a logout and a `kill -9`. The
+  command the agent would run was run by hand, and `ada stop` does save the open session.
+- Every run of the real app used a stand-in for the model, and no MCP server was connected. Daily
+  use over the socket is merge criterion 3.
+- Portal itself was not opened. That the state still reaches `tap>` is tested.
 
 ## Merge criteria
 

@@ -226,27 +226,33 @@ The one place the daemon changes user-visible semantics rather than plumbing.
       cannot start
 
 Not tried: loading the agent into launchd. What it would run was run by hand, with only the
-environment it would have. Until Group 7 `ada` still starts its own core, so it is refused while a
-daemon runs, and `ada` does not call `ada start` yet.
+environment it would have.
 
 ### Group 7 — TUI as client
 
 Last, because converting the TUI against a protocol that is still moving means converting it
 twice.
 
-- [ ] Convert the TUI to a protocol client: `pa.ui.subscribe`'s three `charm/cmd` watchers park
-      on socket-fed channels instead of in-process ones, and `dispatch!` becomes a send. The
-      charm `update-model` message types (`:runtime/db-updated`, `:llm/delta`,
-      `:log/appended`) stay exactly as they are — that is the payoff for the seam already being
-      in the right place
-- [ ] `ada` with no subcommand runs `ada start`, then the client
-- [ ] Keep an in-process mode for development: the same client code against direct channels, no
-      socket. The REPL workflow must not require a running daemon
-- [ ] The in-process mode takes the single-instance lock (decision 11), and reports a running
-      daemon instead of starting beside it
-- [ ] Remove `core` from `ui-tui/deps.edn`, and `:app/quit-ready?` and `:app/quit-requested`
-      with it. The dispatcher's `halt-key!` then always extracts, once
-- [ ] Update `CLAUDE.md` and any developer docs for the `ada` subcommands
+- [x] The TUI is a protocol client. `pa.ui.core/start!` runs it over what `pa.client/connect!`
+      returns, sorting the messages into the channels the watchers in `pa.ui.subscribe` park on.
+      The charm message types stay as they were
+- [x] A lost connection is shown in the notification panel and tried again every second, with a new
+      hello. Enter does nothing meanwhile, and text that could not be sent comes back to the
+      input. A core of another version ends the client with the reason. The client never starts
+      a core itself after the first time
+- [x] `Ctrl-C` and `/quit` close the client at once: there is nothing left for it to wait for
+- [x] `ada` with no subcommand runs `ada start`, then the client
+- [x] In-process mode, `clojure -M:run` and the REPL: `pa.app-tui/connect!` returns the same shape
+      as `pa.client/connect!` for a core in the same process. Messages still go through the wire
+      format, so what cannot be encoded shows up in development. No daemon is needed
+- [x] It takes the single-instance lock (decision 11), and reports a running daemon instead of
+      starting beside it
+- [x] `core` is gone from `ui-tui/deps.edn`, and `:app/quit-ready?` and `:app/quit-requested` with
+      it. The dispatcher's `halt-key!` always extracts, once: `:app/stopping?` keeps the session
+      from also being closed because its last client left
+- [x] `CLAUDE.md` and the README describe the `ada` subcommands
+- [x] Tests: reconnecting, what a lost connection looks like, the in-process connection, and a core
+      stopped just after its last client quit
 
 ## Notes
 

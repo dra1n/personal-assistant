@@ -38,6 +38,9 @@
   [db]
   (:clients/absence db))
 
+(defn stopping? [db]
+  (boolean (:app/stopping? db)))
+
 (defn exits-waiting [db]
   (:app/exits-waiting db))
 

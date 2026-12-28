@@ -312,7 +312,7 @@
 ;; --- :extraction/classify -----------------------------------------------
 ;;
 ;; params: {:turns <conversation vector> :session-id <string or nil>
-;;          :done <promise or nil> :quit? <bool> :then <event or nil>}
+;;          :done <promise or nil> :then <event or nil>}
 ;; :then replaces :extraction/done as the event that reports completion. It gets
 ;; an :extracted? key saying whether the model was actually consulted, so a
 ;; failed extraction can be told from one that found nothing.
@@ -320,11 +320,11 @@
 ;; go-loop is never blocked. Events are dispatched in order within the
 ;; future, so channel FIFO ordering is preserved.
 
-(defmethod execute-effect :extraction/classify [_ {:keys [turns session-id done quit? then]} {:keys [llm-provider dispatch!]}]
+(defmethod execute-effect :extraction/classify [_ {:keys [turns session-id done then]} {:keys [llm-provider dispatch!]}]
   (letfn [(finish [extracted?]
             (dispatch! (if then
                          (assoc then :extracted? extracted?)
-                         {:event/type :extraction/done :done done :quit? quit?})))]
+                         {:event/type :extraction/done :done done})))]
     (if-not llm-provider
       (do (log/warn ":extraction/classify skipped — no :llm-provider in ctx") (finish false))
       (future

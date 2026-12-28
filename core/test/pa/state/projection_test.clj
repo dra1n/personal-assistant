@@ -12,7 +12,7 @@
 (deftest only-listed-keys-are-sent
   (let [db (assoc db/initial-db
                   :app/exits-waiting [{:done (promise)}]
-                  :app/quit-ready?   true
+                  :app/stopping?     true
                   :added/later       "private until listed")]
     (is (= client-keys (set (keys (projection/project-for-client db)))))))
 
