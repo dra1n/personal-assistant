@@ -1,5 +1,6 @@
 (ns pa.commands.handlers-test
-  (:require [clojure.test :refer [deftest is testing use-fixtures]]
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing use-fixtures]]
             [pa.commands.handlers :as handlers]        ; registers the command handlers
             [pa.commands.registry :as commands]
             [pa.runtime.registry :as registry]
@@ -19,6 +20,30 @@
 
 (defn- handler [event-type]
   (:fn (registry/get-handler event-type)))
+
+;; ---------------------------------------------------------------------------
+;; :input/submitted
+
+(defn- submitted [text]
+  (:dispatch ((handler :input/submitted) {:event {:text text}})))
+
+(deftest a-line-is-a-message-unless-it-starts-with-a-command
+  (is (= {:event/type :user/message :content "hello\nthere"} (submitted "  hello\nthere \n")))
+  (doseq [text ["what is /alpha about" "/ spaced" "/"]]
+    (is (= {:event/type :user/message :content text} (submitted text)))))
+
+(deftest a-command-becomes-its-own-event
+  (commands/reg-command {:command "note" :description "Third"
+                         :arg-spec {:kind :free-text :required true :placeholder "<text>"}
+                         :->event  (fn [args] {:event/type :test/note :text (:text args)})})
+  (is (= {:event/type :test/note :text "buy  milk"} (submitted " /note buy  milk"))))
+
+(deftest a-bad-command-is-rejected-and-never-reaches-the-model
+  (let [unknown (submitted "/nonsense foo")
+        misused (submitted "/alpha foo")]
+    (is (= [:command/rejected :unknown-command] ((juxt :event/type :reason) unknown)))
+    (is (str/includes? (:message unknown) "/nonsense"))
+    (is (= [:command/rejected :surplus-argument] ((juxt :event/type :reason) misused)))))
 
 ;; ---------------------------------------------------------------------------
 ;; :command/help

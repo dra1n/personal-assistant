@@ -329,7 +329,7 @@
   (let [content (if viewport
                   (vp/viewport-view viewport)
                   (conversation-content (:db model) (layout/text-width model) (:streaming model)
-                                        (and (:streaming-open? model)
+                                        (and (queries/turn-in-flight? (:db model))
                                              (str/blank? (:streaming model)))))]
     (style/render (style/style :border  (common/border-for (= :conversation focus))
                                :padding common/box-padding

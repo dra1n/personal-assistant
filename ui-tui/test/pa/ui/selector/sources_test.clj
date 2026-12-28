@@ -1,27 +1,18 @@
 (ns pa.ui.selector.sources-test
   "The two overlay sources. Behaviour shared with the command overlay lives in
   pa.ui.selector.state-test; this covers what differs about mentions."
-  (:require [clojure.test :refer [deftest is testing use-fixtures]]
-            [pa.commands.registry :as registry]
+  (:require [clojure.test :refer [deftest is testing]]
             [pa.ui.selector.sources :as sources]
             [pa.ui.selector.state :as selector]))
 
-(use-fixtures :each
-  (fn [f]
-    (let [snap (registry/snapshot)]
-      (registry/restore! {})
-      (registry/reg-command {:command "help" :description "desc"
-                             :arg-spec {:kind :none} :->event (fn [_] {})})
-      (try (f) (finally (registry/restore! snap))))))
-
-;; Shapes as a live server-everything session returned them.
+;; Shapes as :client/hello returns them.
 (def ^:private resources
-  [{:server :everything :uri "demo://resource/static/document/architecture.md"
+  [{:label "everything:demo://resource/static/document/architecture.md"
     :name "architecture.md" :mime-type "text/markdown"
     :description "Static document file exposed from /docs: architecture.md"}
-   {:server :everything :uri "demo://resource/static/document/features.md"
+   {:label "everything:demo://resource/static/document/features.md"
     :name "features.md" :mime-type "text/markdown" :description "…features"}
-   {:server :other :uri "demo://notes" :name "notes" :mime-type "text/plain"}])
+   {:label "other:demo://notes" :name "notes" :mime-type "text/plain"}])
 
 (defn- src [] (sources/mention-source resources))
 (defn- labels [rows] (mapv :label rows))
@@ -91,9 +82,9 @@
 ;; Saved sessions, offered as /load's argument
 
 (def ^:private sessions-db
-  {:sessions/saved [{:session/dir "/e/2026-09-05T10-00-wal-locks" :session/title "WAL locks"
+  {:sessions/saved [{:session/name "2026-09-05T10-00-wal-locks" :session/title "WAL locks"
                      :session/message-count 4}
-                    {:session/dir "/e/2026-09-04T10-00-trip-plan" :session/title "Trip plan"
+                    {:session/name "2026-09-04T10-00-trip-plan" :session/title "Trip plan"
                      :session/message-count 2}]})
 
 (deftest load-opens-the-session-picker

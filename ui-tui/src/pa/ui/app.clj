@@ -14,10 +14,11 @@
      :input        derived string of :ti's value — what the view renders
      :cursor       derived cursor index into :input — where the view marks it
      :streaming    live text of the in-flight assistant turn (delta preview)
-     :streaming-open? whether to accept incoming deltas — opened when the user
-                   sends, held open across tool-call hops, closed when the
-                   final assistant turn (no tool calls) commits (so stragglers
-                   buffered on delta-ch can't re-grow a ghost turn)
+                   — grows only while a turn is in flight, whichever client
+                   started it, so stragglers buffered on delta-ch can't
+                   re-grow a ghost turn after the reply commits
+     :commands     the core's slash commands, as data, for the overlay
+     :resources    mentionable MCP resources, likewise
      :motd-fallback session's header MOTD when the user hasn't set one in
                    user.md — picked once at startup so it doesn't flicker
      :llm-model    name of the active LLM model, shown in the header
@@ -43,9 +44,6 @@
             [charm.message :as msg]
             [charm.program :as charm]
             [clojure.string :as str]
-            [pa.commands.args :as args]
-            [pa.commands.parse :as parse]
-            [pa.commands.registry :as commands]
             [pa.state.queries :as queries]
             [pa.ui.input.state :as input]
             [pa.ui.selector.sources :as sources]
@@ -73,9 +71,9 @@
   [{:keys [db streaming viewport focus conv-cache] :as model}]
   (let [at-bottom? (or (nil? viewport) (vp/viewport-at-bottom? viewport))
         prev-off   (:y-offset viewport)
-        ;; The stream is open but no delta has arrived yet — waiting on the
+        ;; A reply is due but no delta has arrived yet — waiting on the
         ;; first token, or on a tool call to finish. Shown as a thinking… turn.
-        pending?   (and (:streaming-open? model) (str/blank? streaming))
+        pending?   (and (queries/turn-in-flight? db) (str/blank? streaming))
         width      (layout/text-width model)
         cache-key  [(queries/conversation db) width (queries/setting db :markdown)]
         committed  (if (= (:key conv-cache) cache-key)
@@ -127,7 +125,7 @@
 (defn init
   "Return a charm init fn. Returns the initial model plus the startup commands."
   [{:keys [db db-ch watch-cmd dispatch! log-ch watch-log-cmd delta-ch watch-delta-cmd llm-model
-           resources]}]
+           commands resources]}]
   (fn []
     [(-> {:db           db
           :llm-model    llm-model
@@ -142,15 +140,12 @@
           :input        ""
           :cursor       0
           :selector     selector/initial
-          ;; Mentionable MCP resources, handed over at startup by
-          ;; :pa.ui/terminal. Names and uris only — reading one is the
-          ;; runtime's job, at send time.
+          :commands     commands
           :resources    resources
           :nav/index    nil
           :nav/draft    ""
           :pasting?     false
           :streaming    ""
-          :streaming-open? false
           :motd-fallback   (view/random-tip)
           :width        80
           :height       24
@@ -172,22 +167,6 @@
    (fn []
      (dispatch! event)
      nil)))
-
-(defn- command-event
-  "The runtime event to dispatch for a submitted slash-command line. attempt is
-  {:command :raw-args} from parse/command-line. A registered command resolves
-  its args (args/resolve) and builds its event via :->event, or — on a usage
-  error or an unknown command — yields a :command/rejected event carrying the
-  message. Either way the result bypasses :user/message and the LLM."
-  [{:keys [command raw-args]}]
-  (if-let [spec (commands/get-command command)]
-    (let [{:keys [args error]} (args/resolve spec raw-args)]
-      (if error
-        {:event/type :command/rejected :command command
-         :message    (:message error)  :reason  (:reason error)}
-        ((:->event spec) args)))
-    {:event/type :command/rejected :command command
-     :message    (str "Unknown command: /" command) :reason :unknown-command}))
 
 ;; --- input buffer (charm text-input component) -------------------------------
 ;;
@@ -344,12 +323,7 @@
     ;; A runtime snapshot. When the conversation grew, the in-progress stream
     ;; preview is cleared (its text, if any, is now a committed turn); a
     ;; snapshot that left the conversation untouched (a reminder firing, a
-    ;; memory stored) must not wipe a live preview. The stream itself closes
-    ;; only on a *final* assistant turn — one without tool calls. A tool-call
-    ;; turn is an intermediate hop: the follow-up invocation streams the real
-    ;; answer, so the stream stays open through it. Once closed, late deltas
-    ;; still buffered on delta-ch are rejected rather than re-growing a ghost
-    ;; trailing turn.
+    ;; memory stored) must not wipe a live preview.
     ;; The ctrl+c-triggered extraction (above) flips :app/quit-ready? once it
     ;; finishes — only then does the charm program actually quit.
     (and (= :runtime/db-updated (:type message)) (:app/quit-ready? (:db message)))
@@ -357,14 +331,9 @@
 
     (= :runtime/db-updated (:type message))
     (let [new-db        (:db message)
-          last-turn     (last (:conversation new-db))
-          conv-changed? (not= (:conversation new-db) (:conversation (:db model)))
-          committed?    (and (= :assistant (:role last-turn))
-                             (empty? (:tool-calls last-turn)))]
+          conv-changed? (not= (:conversation new-db) (:conversation (:db model)))]
       [(refresh-conversation
-        (cond-> (assoc model
-                       :db new-db
-                       :streaming-open? (and (:streaming-open? model) (not committed?)))
+        (cond-> (assoc model :db new-db)
           conv-changed? (assoc :streaming "")))
        (subscribe/watch-db-cmd (:db-ch model))])
 
@@ -373,12 +342,12 @@
      (subscribe/watch-log-cmd (:log-ch model))]
 
     ;; A streamed response fragment — grow the live buffer and re-render, but
-    ;; only while the stream is open. A delta arriving after the turn committed
+    ;; only while a turn is in flight. A delta arriving after the turn committed
     ;; is a straggler and is dropped (the channel is still drained/rescheduled).
     (= :llm/delta (:type message))
     [(cond-> model
-       (:streaming-open? model) (-> (update :streaming str (:delta message))
-                                    refresh-conversation))
+       (queries/turn-in-flight? (:db model)) (-> (update :streaming str (:delta message))
+                                                 refresh-conversation))
      (subscribe/watch-delta-cmd (:delta-ch model))]
 
     (= :window-size (:type message))
@@ -453,24 +422,12 @@
     (if (:pasting? model)
       [(splice-input model "\n") nil]
       (let [text    (str/trim (:input model))
-            attempt (parse/command-line text)
             cleared (focus-input (assoc (clear-input model) :nav/index nil :nav/draft ""))]
-        (cond
-          (str/blank? text)
+        (if (str/blank? text)
           [(focus-input model) nil]
-
-          ;; A slash-command line (registered or not): dispatch the command event
-          ;; (or a :command/rejected usage error) — never :user/message, never
-          ;; the LLM. No stream is opened; there is no assistant turn to preview.
-          attempt
+          ;; A message or a command: the core decides which.
           [(refresh-conversation cleared)
-           (dispatch-cmd (:dispatch! model) (command-event attempt))]
-
-          :else
-          ;; Ordinary message. Open the stream so the assistant's deltas are
-          ;; accepted into the live preview; it closes when the turn commits.
-          [(refresh-conversation (assoc cleared :streaming-open? true))
-           (dispatch-cmd (:dispatch! model) {:event/type :user/message :content text})])))
+           (dispatch-cmd (:dispatch! model) {:event/type :input/submitted :text text})])))
 
     ;; Alt+Enter — manual newline: insert \n at the cursor without submitting.
     ;; (Shift+Enter is not detectable in charm.clj on standard terminals.)

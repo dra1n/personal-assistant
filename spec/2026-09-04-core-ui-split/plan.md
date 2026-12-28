@@ -119,49 +119,45 @@ to once it no longer depends on core.
 
 ### Group 3 — `pa.protocol` and the op surface
 
-The wire contract itself, as a core namespace that depends on no transport. Testable end to
-end before a socket exists.
+The wire contract itself, in the shared `protocol/` module, which depends on no transport.
+Testable end to end before a socket exists.
 
-- [ ] `pa.protocol` — envelope construction and validation via `clojure.spec`, matching the
-      existing `make-event` / `validate!` shape in `pa.runtime.events`. Four message kinds:
-      `:event` and `:op` client→core, `:state` / `:stream` / `:reply` core→client
-- [ ] Allowlist of client-originable event types: one raw-text event for everything typed
-      (messages and commands alike), `:notifications/clear` and `:notification/dismiss`. Not
-      `:command/*`: commands produce events of many types, and the core now makes them.
-      `:app/quit-requested` is excluded — it means "end this process",
-      which is no longer a thing a client gets to say
-- [ ] Op `:client/hello` — returns the protocol version, identity, settings, command list, active LLM model name,
-      and the current projected snapshot + `:db/rev`
-- [ ] Op `:client/bye` — a client is quitting, as opposed to losing its connection
-- [ ] Ops `:commands/list` and `:mcp/resources`, each also pushed when it changes.
-      `:commands/list` returns data only: no `:->event`, and an `:arg-spec` without
-      `:current-fn` and `:options-fn`
-- [ ] Encode `Instant`, which transit does not handle by default, and settle on one date type;
-      dates read back from `session.edn` are `java.util.Date`
-- [ ] Serve off core components what the TUI reads directly today: `pa.ui.core`'s init pulls
-      `(mcp/all-resources mcp)` for @-mention completion and `(:model llm)` for the header, so
-      `:pa.ui/terminal`'s `:mcp` and `:llm` refs both go. The model name rides on
-      `:client/hello`; the resource list gets its own op *and* a push, because MCP servers
-      reconnect and restart mid-session and a one-shot hello payload would quietly go stale
-- [ ] Move slash-command parsing server-side: clients send raw text, the core runs
-      `pa.commands.parse` + `pa.commands.registry` and answers with an event.
-      `pa.ui.app`'s `command-event` call and its hand-built `:command/rejected` go away
-- [ ] Reconnect and resync: a client presents its last `:db/rev` on `:client/hello`; the core
-      replies with a full projected snapshot. Streams are explicitly lossy across a reconnect
-- [ ] Document the optimistic-echo rule in the protocol namespace: a client's own
-      `:user/message` comes back in the broadcast snapshot, so clients either don't render
-      optimistically or dedupe on `:event/id` — otherwise each new client rediscovers it as a
-      duplicate-message bug
-- [ ] Tests: protocol round-trip through transit for every client-originable event and every
-      op, keywords / namespaced keys / `Instant` intact; a non-allowlisted event type refused
-      rather than dispatched
+- [x] `pa.protocol` — constructors and specs for the four message kinds: `:event` and `:op`
+      client→core, `:state` / `:stream` / `:reply` core→client. `accept` is what the core puts
+      every incoming message through: it refuses what is not listed and drops keys that are not
+- [x] Allowlist of client events: `:input/submitted` for everything typed (messages and commands
+      alike), `:notifications/clear` and `:notification/dismiss`
+- [x] Op `:client/hello` — returns the protocol version, the projected snapshot with its
+      `:db/rev` (identity and settings are in it), the model name, the commands and the MCP
+      resources. A different protocol version gets an error that says which side to update
+- [x] Op `:client/bye` — accepted and acknowledged. Group 5 gives it its effect
+- [x] No `:commands/list` or `:mcp/resources` op, and no push: both lists are in the hello.
+      Neither changes while the core runs, because MCP servers connect before any client can and
+      are not reconnected. Reconnecting them would need a push added here
+- [x] Commands are sent as data. `:current-fn` became `:setting`, the key of the setting the
+      command switches, and `:options-fn`, which nothing called, is gone
+- [x] `pa.protocol.wire` — transit, behind `encode` and `decode`. Every date arrives as an
+      `Instant`, to the millisecond (`js/Date` in ClojureScript)
+- [x] `:pa.runtime/clients` answers the messages. The TUI goes through it already: its `:mcp` and
+      `:llm` refs are gone, and it holds no command registry. It still dispatches
+      `:app/quit-requested` itself, until Group 7
+- [x] Slash commands are parsed in the core, by the `:input/submitted` handler
+- [x] The live preview opens on `:turn/in-flight?` instead of on Enter, moved here from Group 7:
+      a client that sends raw text cannot know whether a reply is coming
+- [x] Reconnect and resync: a client says hello again and gets a full snapshot. It does not
+      present its last `:db/rev`, which could change nothing in the answer
+- [x] The echo rule, in the protocol namespace: clients do not draw a sent message until it comes
+      back. Deduplicating on `:event/id` is not offered, since conversation entries carry no id
+- [x] Saved sessions reach clients by name, without their folder's path
+- [x] Tests: every client event and op, and each kind of core message, through transit; anything
+      not listed refused rather than dispatched
 
 ### Group 4 — Transport & daemon process
 
 - [ ] http-kit WebSocket server as an Integrant component bound to loopback, one
       transit-encoded message per frame. WebSocket rather than a Unix socket because one
       transport serves both a local desktop client and, later, a phone. Declare
-      http-kit and transit-clj — both are on the classpath today only through Portal
+      http-kit, which is on the classpath today only through Portal
 - [ ] Per-connection backpressure: each connection gets its own sliding/dropping buffers and
       drops its own frames; a wedged client must never stall the dispatcher go-loop
 - [ ] Shared secret in `<PA_HOME>/config.edn` via the existing `#setting` aero plumbing (same
@@ -246,8 +242,6 @@ twice.
       charm `update-model` message types (`:runtime/db-updated`, `:llm/delta`,
       `:log/appended`) stay exactly as they are — that is the payoff for the seam already being
       in the right place
-- [ ] Open the live preview on `:turn/in-flight?` instead of on Enter, so every client shows a
-      reply being written, whichever of them asked
 - [ ] Keep an in-process mode for development: the same client code against direct channels, no
       socket. The REPL workflow must not require a running daemon
 - [ ] The in-process mode takes the single-instance lock (decision 11), and reports a running
@@ -281,3 +275,6 @@ twice.
   reading `system/heartbeat.md`. A job added there is registered at the next start, and changing
   the interval of a registered job, or removing it, has no effect until its file in
   `tasks/scheduled/` is deleted. Left as it is; it matters more once restarts are rare.
+- **An MCP server that connects after its timeout leaves its tools and commands registered**,
+  though its connection is closed. Calling one fails. Found while checking whether the command
+  list can change; it predates this phase and is not fixed.

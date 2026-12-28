@@ -3,10 +3,8 @@
             [clojure.core.async :as async]
             [integrant.core :as ig]
             [pa.logging :as logging]
-            [pa.state.db :as db]
+            [pa.protocol :as protocol]
             [pa.state.projection :as projection]
-            [pa.tools.mcp :as mcp-tools]
-            [pa.tools.mcp.registry :as mcp]
             [pa.ui.app :as app]
             [pa.ui.subscribe :as subscribe]
             [pa.ui.view :as view]
@@ -20,25 +18,43 @@
   (cond-> (projection/project-for-client db)
     (:app/quit-ready? db) (assoc :app/quit-ready? true)))
 
+(defn- say-hello [{:keys [handle!]}]
+  (let [{:op/keys [status value message]}
+        (handle! (protocol/op 1 :client/hello {:protocol/version protocol/version}))]
+    (if (= :ok status)
+      value
+      (throw (ex-info message {})))))
+
+(defn- sender
+  "What the UI calls with an event. :app/quit-requested is not in the protocol: only
+  a UI in the core's own process can end it."
+  [{:keys [handle!]} {:keys [dispatch!]}]
+  (fn [event]
+    (if (= :app/quit-requested (:event/type event))
+      (dispatch! event)
+      (handle! (protocol/event event)))))
+
 ;; ---------------------------------------------------------------------------
 ;; Integrant component — assembles subscribe + app, manages lifecycle
 ;; ---------------------------------------------------------------------------
 
-(defmethod ig/init-key :pa.ui/terminal [_ {:keys [dispatcher streams llm mcp]}]
+(defmethod ig/init-key :pa.ui/terminal [_ {:keys [dispatcher clients streams]}]
   (let [{:keys [state close!] log-ch :log delta-ch :delta} ((:subscribe! streams))
         db-ch (async/pipe state (async/chan (async/sliding-buffer 1) (map client-view)))
+        ;; After subscribing, so no change falls between the two.
+        hello (say-hello clients)
         ;; The terminal belongs to the UI from here on, and a log line on stdout
         ;; would scribble over the frame. Logs are shown in the panel instead.
         _     (logging/set-console! false)
         {:keys [quit! result]}
         (charm/run-async
-         {:init   (app/init {:db              (client-view (db/current-db))
-                             :resources       (mapv mcp-tools/resource-row
-                                                    (mcp/all-resources mcp))
+         {:init   (app/init {:db              (:db/value hello)
+                             :commands        (:commands hello)
+                             :resources       (:resources hello)
                              :db-ch           db-ch
                              :watch-cmd       (subscribe/watch-db-cmd db-ch)
-                             :dispatch!       (:dispatch! dispatcher)
-                             :llm-model       (:model llm)
+                             :dispatch!       (sender clients dispatcher)
+                             :llm-model       (:llm/model hello)
                              :log-ch          log-ch
                              :watch-log-cmd   (subscribe/watch-log-cmd log-ch)
                              :delta-ch        delta-ch

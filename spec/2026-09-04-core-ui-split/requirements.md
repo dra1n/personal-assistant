@@ -34,12 +34,12 @@ honest.
   (`pa.runtime.interceptors/db-tap-interceptor` → `pa.ui.subscribe/make-tap-sink`) and the
   single `log/merge-config!` panel appender (`pa.ui.core`) with core-owned `async/mult`s;
   `:ui/deltas` becomes a mult on the same pattern. Resolve `logging/set-console!` ownership.
-- **Wire protocol** — a new `pa.protocol` namespace in core: envelope construction, spec
+- **Wire protocol** — a new `pa.protocol` namespace in `protocol/`: envelope construction, spec
   validation, and an allowlist of client-originable event types. Four message kinds
   (`:event`, `:op` client→core; `:state`, `:stream`, `:reply` core→client). Ops:
-  `:client/hello`, `:client/bye`, `:commands/list`, `:mcp/resources`.
+  `:client/hello`, `:client/bye`.
   Server-side slash-command parsing, with one client event carrying the raw submitted text.
-  Reconnect/resync via `:db/rev`. A documented
+  Reconnect/resync by saying hello again. A documented
   optimistic-echo rule.
 - **Transport & daemon** — http-kit WebSocket server as an Integrant component bound to
   loopback, one transit-encoded message per frame; shared secret from `<PA_HOME>/config.edn`
@@ -122,7 +122,7 @@ honest.
 10. **Slash-command parsing is server-side.** `pa.ui.app` currently calls `command-event` and
    constructs `:command/rejected` itself (`pa.commands.parse` + `pa.commands.registry`), so
    every new UI would reimplement it. Clients send raw text; the core answers with an event.
-   Autocomplete is served by the `:commands/list` op instead of a shared registry.
+   Autocomplete uses the command list in the `:client/hello` reply instead of a shared registry.
 11. **Streams are lossy across a reconnect; state is not.** `:llm/delta` and log frames may be
     missed while disconnected. The authoritative assistant text is accumulated by the
     `:llm/invoke` effect and reaches the client in the next state snapshot regardless.
@@ -208,7 +208,7 @@ something this spec assumed when it was written.
   `/help` produces a `:command/*` event. With parsing on the server, clients should not send
   any of these. They send one raw-text event, and the core decides whether it is a command or
   a `:user/message`.
-- **`:commands/list` must return data.** Registry entries carry a `:->event` function. The
+- **The command list must be data.** Registry entries carry a `:->event` function. The
   selector and the argument hints also need each command's `:arg-spec`.
 - **`:notification/dismiss` has a handler but nothing in the UI sends it**; `^X` sends
   `:notifications/clear`. The dismiss tests need it on the allowlist too.
@@ -237,8 +237,8 @@ something this spec assumed when it was written.
   to be declared in `core/deps.edn`.
 - **An `:arg-spec` can hold functions**: `:current-fn` (`/markdown`) and `:options-fn` (`/load`),
   neither of which can be sent. `:options-fn` is never called. `:current-fn` can become the key
-  of the setting it reads. MCP servers add and remove commands as they connect, so the command
-  list needs a push, like the resource list.
+  of the setting it reads. MCP servers add commands as they connect, but they all do so before a
+  client can, so the list needs no push.
 - **Only the client that sent a message shows the reply streaming.** The TUI opens its live
   preview when Enter is pressed on something that is not a command, which neither a second
   client nor one that sends raw text can know. `:turn/in-flight?` goes in the projection and

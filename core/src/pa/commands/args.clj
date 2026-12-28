@@ -33,10 +33,8 @@
                  non-member (including a multi-word arg) is :unknown-value.
     :select    — the picker already constrained the choice to a valid option, so
                  resolution passes the completed value straight through.
-                 -> {:args {:value <raw-args>}}. Validating against :options-fn
-                 needs runtime db and is the picker's job, not this layer's; the
-                 only thing deferred for :select is a command to use it (/load,
-                 /save need the sessions layer)."
+                 -> {:args {:value <raw-args>}}. Whether it names
+                 anything is for the resulting event's handler to find out."
   (:refer-clojure :exclude [resolve])
   (:require [clojure.string :as str]
             [pa.commands.registry :as registry]))

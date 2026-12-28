@@ -68,9 +68,6 @@
                  (registry/reg-command (assoc markdown-spec :arg-spec {:kind :enum :values []})))
         ":enum :values must be non-empty")
     (is (thrown? clojure.lang.ExceptionInfo
-                 (registry/reg-command (assoc markdown-spec :arg-spec {:kind :select})))
-        ":select requires :options-fn")
-    (is (thrown? clojure.lang.ExceptionInfo
                  (registry/reg-command (assoc markdown-spec :arg-spec {:kind :bogus})))
         "unknown :kind is rejected, not thrown on")
     (testing "well-formed arg-specs of every shippable kind are accepted"

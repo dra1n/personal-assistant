@@ -58,7 +58,7 @@ runtime state grows without bound over a month-long process.
       shutdown is waiting; and `:db/rev` advances exactly once per `:db` effect
 - [ ] Fan-out mults: two independent taps on the state, log, and delta mults each receive, and
       the `tap>` emission Portal depends on still fires
-- [ ] Server-side command parsing: raw text from a client produces the same event
+- [x] Server-side command parsing: raw text from a client produces the same event
       `pa.ui.app`'s `command-event` produced, and an unknown command produces
       `:command/rejected` from the core rather than the client
 - [ ] The existing suite passes unchanged in substance after the `:ui/notifications` →
@@ -90,9 +90,8 @@ runtime state grows without bound over a month-long process.
 ### Integration
 
 - [ ] **TUI in daily use over the socket**: a full conversation with tool calls and MCP
-      resources works end to end over the wire; @-mention completion is served by
-      `:mcp/resources` and refreshes when an MCP server restarts mid-session; the header shows
-      the model name from `:client/hello`
+      resources works end to end over the wire; @-mention completion and the
+      model name in the header come from `:client/hello`
 - [ ] Two TUIs attached to one core simultaneously: both render the same conversation, a
       message typed in one appears in the other, and quitting one leaves the other alive
 - [ ] Two TUIs and a session switch: `/load` in one is visible in the other, and the header in

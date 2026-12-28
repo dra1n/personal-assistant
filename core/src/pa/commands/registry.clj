@@ -50,16 +50,17 @@
 (s/def ::required     boolean?)
 (s/def ::placeholder  string?)
 (s/def ::values       (s/coll-of string? :kind vector? :min-count 1))
-(s/def ::current-fn   ifn?)                         ; (fn [db] -> current token)
-(s/def ::options-fn   ifn?)                         ; (fn [db] -> [{:label :value}])
+;; The boolean setting an on/off command switches, so a client can show its state.
+;; An arg-spec is sent to clients, so it holds data only.
+(s/def ::setting      keyword?)
 
 (defmulti ^:private arg-spec-kind :kind)
 (defmethod arg-spec-kind :none      [_] (s/keys :req-un [::kind]))
 (defmethod arg-spec-kind :free-text [_] (s/keys :req-un [::kind]
                                                 :opt-un [::required ::placeholder]))
 (defmethod arg-spec-kind :enum      [_] (s/keys :req-un [::kind ::values]
-                                                :opt-un [::current-fn ::placeholder]))
-(defmethod arg-spec-kind :select    [_] (s/keys :req-un [::kind ::options-fn]
+                                                :opt-un [::setting ::placeholder]))
+(defmethod arg-spec-kind :select    [_] (s/keys :req-un [::kind]
                                                 :opt-un [::placeholder]))
 ;; Unknown/missing :kind: fall back to a shape that fails the ::kind enum, so
 ;; s/valid? returns false with a clear message instead of the multimethod

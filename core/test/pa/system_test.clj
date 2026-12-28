@@ -4,6 +4,7 @@
             [pa.config :as config]
             [pa.logging]
             [pa.observability]
+            [pa.runtime.clients]
             [pa.runtime.dispatcher]
             [pa.runtime.handlers]
             [pa.runtime.streams]

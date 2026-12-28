@@ -4,22 +4,13 @@
   generalized over a source, and this file is the proof the command overlay
   behaves exactly as it did. Mention-specific behaviour lives in
   pa.ui.selector.sources-test."
-  (:require [clojure.test :refer [deftest is testing use-fixtures]]
-            [pa.commands.registry :as registry]
+  (:require [clojure.test :refer [deftest is testing]]
             [pa.ui.selector.sources :as sources]
             [pa.ui.selector.state :as selector]))
 
-;; A fixed command set in an isolated registry so filtering is deterministic.
-(use-fixtures :each
-  (fn [f]
-    (let [snap (registry/snapshot)]
-      (registry/restore! {})
-      (doseq [c ["clear" "help" "markdown" "memory"]]
-        (registry/reg-command {:command c :description (str "desc " c)
-                               :arg-spec {:kind :none} :->event (fn [_] {})}))
-      (try (f) (finally (registry/restore! snap))))))
-
-(defn- src [] (sources/command-source))
+(defn- src []
+  (sources/command-source (for [c ["clear" "help" "markdown" "memory"]]
+                            {:command c :description (str "desc " c) :hint "" :arg-spec {:kind :none}})))
 (defn- names [rows] (mapv (comp :command :value) rows))
 (defn- in-phase? [buffer] (boolean (selector/token (src) buffer)))
 

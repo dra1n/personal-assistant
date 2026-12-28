@@ -1,7 +1,6 @@
 ;; What this app adds to the core's system.edn. Refs reach into the core's
 ;; components; see the note on :logging there.
 {:pa.ui/terminal {:logging    #ig/ref :pa.logging/timbre
-                  :mcp        #ig/ref :mcp/registry
+                  :clients    #ig/ref :pa.runtime/clients
                   :dispatcher #ig/ref :pa.runtime/dispatcher
-                  :streams    #ig/ref :pa.runtime/streams
-                  :llm        #ig/ref :llm/provider}}
+                  :streams    #ig/ref :pa.runtime/streams}}

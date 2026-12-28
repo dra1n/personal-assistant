@@ -85,7 +85,7 @@
   (testing ":select trusts the picker's completed value and returns it verbatim"
     (is (= {:args {:value "session-42"}}
            (args/resolve {:command  "load"
-                          :arg-spec {:kind :select :options-fn (fn [_] [])}}
+                          :arg-spec {:kind :select}}
                          "session-42")))))
 
 ;; ---------------------------------------------------------------------------

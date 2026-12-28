@@ -7,24 +7,23 @@
   (:require [charm.style.core :as style]
             [clojure.string :as str]
             [pa.commands.parse :as parse]
-            [pa.commands.registry :as commands]
+            [pa.state.queries :as queries]
             [pa.ui.view.common :as common]
             [pa.ui.view.layout :as layout]))
 
 (def ^:private placeholder "Ask me anything…")
 
 (defn enum-ghost
-  "The dim placeholder shown when the input is a recognised :enum command
-  awaiting its argument: the command name plus a trailing space and no token yet
-  (e.g. '/markdown ⎵'). Returns the current value via the arg-spec :current-fn
-  (e.g. \"on\"), or nil. Pure derivation from the model + registry — no new
-  runtime state."
-  [{:keys [input db] :as _model}]
+  "The dim placeholder shown when the input is an on/off command awaiting its
+  argument: the command name plus a trailing space and no token yet
+  (e.g. '/markdown ⎵'). Returns \"on\" or \"off\", whichever is in effect, or nil."
+  [{:keys [input db commands]}]
   (when-let [{:keys [command raw-args]} (parse/command-line input)]
-    (when (re-find #"\s\z" (str input))                 ; a trailing space: awaiting the token
-      (let [{:keys [kind current-fn]} (:arg-spec (commands/get-command command))]
-        (when (and (= :enum kind) current-fn (str/blank? raw-args))
-          (current-fn db))))))
+    (when (and (str/blank? raw-args)
+               (re-find #"\s\z" input))                 ; a trailing space: awaiting the token
+      (when-let [setting (some #(when (= command (:command %)) (get-in % [:arg-spec :setting]))
+                               commands)]
+        (if (queries/setting db setting) "on" "off")))))
 
 (defn- cursor []
   (style/styled " " :reverse true))

@@ -32,6 +32,9 @@ fragment (`app-tui/resources/app-tui.edn`).
   `pa.state.transitions` and read it through `pa.state.queries`.
 - **Clients see only what `pa.state.projection` lists.** A key a UI needs has to be
   added there.
+- **Clients send only what `pa.protocol` lists.** What a person types arrives as
+  `:input/submitted`, and the core decides whether it is a message or a command. A
+  change that an older client would misread raises `pa.protocol/version`.
 - **Replay applies only `:db`.** Anything `:conversation` needs in order to be
   rebuilt must be in an event stored with `:event/store`.
 - **The dispatcher loop must not block.** Effects that call a model or the network

@@ -6,6 +6,7 @@
             [pa.observability]
             [pa.commands.builtin]
             [pa.commands.handlers]
+            [pa.runtime.clients]
             [pa.runtime.dispatcher]
             [pa.runtime.handlers]
             [pa.runtime.streams]

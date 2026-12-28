@@ -7,7 +7,8 @@
   :app/exits-waiting holds promises, which cannot be encoded.
 
   Clients read the result through pa.state.queries, so it keeps the db's shape."
-  (:require [clojure.walk :as walk]))
+  (:require [clojure.walk :as walk]
+            [pa.storage.session :as session]))
 
 (def ^:private client-keys
   [:db/rev
@@ -54,7 +55,14 @@
   {:identity {:front-matter (select-keys (:front-matter identity) [:name])}
    :user     {:front-matter (select-keys (:front-matter user) [:name :motd])}})
 
+(defn- project-saved-session [s]
+  (-> (select-keys s [:session/id :session/title :session/created-at :session/message-count])
+      ;; What /load takes.
+      (assoc :session/name (session/dir-name s))))
+
 (defn project-for-client [db]
   (-> (select-keys db client-keys)
       (update :conversation (partial mapv project-turn))
+      (update :sessions/saved (partial mapv project-saved-session))
+      (update :session/current #(some-> % (select-keys [:id :title :provisional?])))
       (assoc :identity (project-identity (:identity db)))))

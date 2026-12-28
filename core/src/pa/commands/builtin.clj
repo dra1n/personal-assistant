@@ -1,16 +1,14 @@
 (ns pa.commands.builtin
   "The built-in slash commands registered at load time, mirroring how tool
   namespaces self-register via reg-tool. Each command is a data spec whose
-  :->event builds the runtime event the dispatch site pushes into the pipeline
-  (pa.ui.app); the target-event handlers live in pa.commands.handlers (plus the
+  :->event builds the runtime event a submitted line turns into
+  (pa.commands.handlers); the target-event handlers live in pa.commands.handlers (plus the
   generic :settings/set in pa.runtime.handlers).
 
   Loaded for its registration side effects — required by pa.system at startup
   and by tests that exercise command dispatch."
   (:require [clojure.string :as str]
-            [pa.commands.registry :as registry]
-            [pa.state.queries :as queries]
-            [pa.storage.session :as session]))
+            [pa.commands.registry :as registry]))
 
 (registry/reg-command
  {:command     "help"
@@ -29,8 +27,7 @@
   :description "Toggle terminal markdown rendering"
   :arg-spec    {:kind       :enum
                 :values     ["on" "off"]
-                ;; Feeds the Group 5 enum ghost placeholder; nil setting -> "off".
-                :current-fn (fn [db] (if (queries/setting db :markdown) "on" "off"))}
+                :setting    :markdown}
   :->event     (fn [args] {:event/type :settings/set
                            :key        :markdown
                            :value      (= "on" (:token args))})})
@@ -52,11 +49,7 @@
  {:command     "load"
   :description "Save this session and continue an earlier one"
   :arg-spec    {:kind        :select
-                :placeholder "<session>"
-                :options-fn  (fn [db]
-                               (mapv (fn [s] {:label (or (:session/title s) (session/dir-name s))
-                                              :value (session/dir-name s)})
-                                     (queries/saved-sessions db)))}
+                :placeholder "<session>"}
   :->event     (fn [args] {:event/type :session/load-requested :name (:value args)})})
 
 (registry/reg-command

@@ -4,13 +4,24 @@
             [charm.program :as charm]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [pa.commands.builtin]                 ; registers the built-in slash commands
             [pa.ui.app :as app]
             [pa.ui.input.view :as input-view]
             [pa.ui.selector.sources :as sources]
             [pa.ui.selector.state :as selector]
             [pa.ui.view :as view]
             [pa.ui.view.markdown :as markdown]))
+
+;; As :client/hello returns them.
+(def ^:private commands
+  (for [[command arg-spec] [["clear"    {:kind :none}]
+                            ["help"     {:kind :none}]
+                            ["load"     {:kind :select}]
+                            ["markdown" {:kind :enum :values ["on" "off"] :setting :markdown}]
+                            ["memory"   {:kind :free-text}]
+                            ["new"      {:kind :none}]
+                            ["save"     {:kind :free-text}]
+                            ["sessions" {:kind :none}]]]
+    {:command command :description "" :hint "" :arg-spec arg-spec}))
 
 (defn- model-with-turns
   "An initialised model sized to a terminal with `n` turns of content, so the
@@ -92,15 +103,15 @@
       (is (= base m) "nothing left to render — model passes through untouched")
       (is (= charm/quit-cmd cmd)))))
 
-(deftest enter-dispatches-user-message-and-clears-buffer
-  (testing "Enter dispatches a trimmed :user/message and clears the input"
+(deftest enter-sends-the-text-and-clears-the-buffer
+  (testing "Enter sends what was typed, trimmed, and clears the input"
     (let [events  (atom [])
           model   {:input "  hello world  " :dispatch! #(swap! events conj %)}
           [m cmd] (app/update-model model (msg/key-press :enter))]
       (is (= "" (:input m)) "buffer cleared")
       (is (some? cmd) "a dispatch command is returned")
       ((:fn cmd))  ; run the command's side effect
-      (is (= [{:event/type :user/message :content "hello world"}] @events)))))
+      (is (= [{:event/type :input/submitted :text "hello world"}] @events)))))
 
 (deftest enter-on-blank-input-is-a-no-op
   (testing "blank/whitespace input is neither dispatched nor cleared oddly"
@@ -111,65 +122,24 @@
       (is (empty? @events))
       (is (= "   " (:input m))))))
 
-;; ---------------------------------------------------------------------------
-;; Slash-command dispatch branch
-;; ---------------------------------------------------------------------------
-
-(defn- dispatched
-  "Submit `text` via Enter and return the vector of events the returned charm
-  command dispatches (running its side effect)."
-  [text]
-  (let [events  (atom [])
-        [m cmd] (app/update-model {:input text :dispatch! #(swap! events conj %)}
-                                  (msg/key-press :enter))]
-    (when cmd ((:fn cmd)))
-    {:model m :events @events}))
-
-(deftest enter-recognised-command-dispatches-command-event-not-user-message
-  (testing "/markdown on dispatches :settings/set and bypasses :user/message + the LLM"
-    (let [{:keys [model events]} (dispatched "/markdown on")]
-      (is (= "" (:input model)) "buffer cleared")
-      (is (not (:streaming-open? model)) "no assistant stream opened for a command")
-      (is (= [{:event/type :settings/set :key :markdown :value true}] events))))
-  (testing "/markdown off flips the value"
-    (is (= [{:event/type :settings/set :key :markdown :value false}]
-           (:events (dispatched "/markdown off")))))
-  (testing "/help (with a trailing space, past the selector's name phase) dispatches :command/help"
-    (is (= [{:event/type :command/help}] (:events (dispatched "/help "))))))
-
-(deftest enter-bad-enum-arg-surfaces-error-never-the-llm
-  (testing "/markdown bogus dispatches :command/rejected, not :user/message"
-    (let [{:keys [events]} (dispatched "/markdown bogus")]
-      (is (= 1 (count events)))
-      (is (= :command/rejected (:event/type (first events))))
-      (is (= :unknown-value (:reason (first events))))
-      (is (not-any? #(= :user/message (:event/type %)) events)))))
-
-(deftest enter-unknown-command-surfaces-error-never-the-llm
-  (testing "/nonsense dispatches :command/rejected with :unknown-command, never :user/message"
-    (let [{:keys [events]} (dispatched "/nonsense foo")]
-      (is (= :command/rejected (:event/type (first events))))
-      (is (= :unknown-command (:reason (first events))))
-      (is (not-any? #(= :user/message (:event/type %)) events)))))
-
-(deftest enter-non-command-lines-still-dispatch-user-message
-  (testing "a mid-line slash and slash-space are ordinary messages (regression)"
-    ;; A bare '/' is not here — it opens the selector (see the selector tests);
-    ;; these are lines the selector never claims (they leave the name phase).
-    (doseq [text ["what is /memory about" "/ spaced"]]
-      (let [{:keys [events]} (dispatched text)]
-        (is (= :user/message (:event/type (first events)))
-            (str (pr-str text) " → :user/message"))
-        (is (= text (:content (first events))))))))
+(deftest a-command-is-sent-as-typed
+  (testing "the core tells commands from messages, so nothing here depends on which it is"
+    (doseq [text ["/markdown on" "/markdown bogus" "/nonsense foo" "what is /memory about"]]
+      (let [events  (atom [])
+            [_ cmd] (app/update-model {:input text :commands commands
+                                       :dispatch! #(swap! events conj %)}
+                                      (msg/key-press :enter))]
+        ((:fn cmd))
+        (is (= [{:event/type :input/submitted :text text}] @events))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Command selector overlay (via update-model + the selector state machine)
 ;; ---------------------------------------------------------------------------
 
 (defn- fresh
-  "A freshly initialised model (with :selector seeded and commands registered)."
+  "A freshly initialised model (with :selector seeded and the commands known)."
   []
-  (first ((app/init {:db-ch nil :watch-cmd nil :dispatch! identity}))))
+  (first ((app/init {:db-ch nil :watch-cmd nil :dispatch! identity :commands commands}))))
 
 (defn- type-str
   "Drive `model` through update-model one printable character at a time."
@@ -211,8 +181,8 @@
 (deftest completing-load-opens-the-session-picker
   (let [press   (fn [m k] (first (app/update-model m (msg/key-press k))))
         picking (-> (fresh)
-                    (assoc :db {:sessions/saved [{:session/dir "/e/2026-09-05T10-00-newer"}
-                                                 {:session/dir "/e/2026-09-04T10-00-older"}]})
+                    (assoc :db {:sessions/saved [{:session/name "2026-09-05T10-00-newer"}
+                                                 {:session/name "2026-09-04T10-00-older"}]})
                     (type-str "/")
                     (press :down) (press :down)          ; clear, help, load
                     (press :enter))]
@@ -258,13 +228,13 @@
 
 (deftest enum-ghost-tracks-the-current-setting
   (testing "an :enum command awaiting its token shows the current value as a ghost"
-    (is (= "on"  (input-view/enum-ghost {:input "/markdown " :db {:settings {:markdown true}}})))
-    (is (= "off" (input-view/enum-ghost {:input "/markdown " :db {:settings {:markdown false}}})))
-    (is (= "off" (input-view/enum-ghost {:input "/markdown " :db {}})) "nil setting → off"))
+    (is (= "on"  (input-view/enum-ghost {:commands commands :input "/markdown " :db {:settings {:markdown true}}})))
+    (is (= "off" (input-view/enum-ghost {:commands commands :input "/markdown " :db {:settings {:markdown false}}})))
+    (is (= "off" (input-view/enum-ghost {:commands commands :input "/markdown " :db {}})) "nil setting → off"))
   (testing "no ghost until the trailing space, once a token is typed, or for non-enum commands"
-    (is (nil? (input-view/enum-ghost {:input "/markdown" :db {:settings {:markdown true}}})))
-    (is (nil? (input-view/enum-ghost {:input "/markdown on" :db {:settings {:markdown true}}})))
-    (is (nil? (input-view/enum-ghost {:input "/memory " :db {}})))))
+    (is (nil? (input-view/enum-ghost {:commands commands :input "/markdown" :db {:settings {:markdown true}}})))
+    (is (nil? (input-view/enum-ghost {:commands commands :input "/markdown on" :db {:settings {:markdown true}}})))
+    (is (nil? (input-view/enum-ghost {:commands commands :input "/memory " :db {}})))))
 
 ;; ---------------------------------------------------------------------------
 ;; Readline-style editing (charm text-input component)
@@ -328,8 +298,8 @@
 ;; ---------------------------------------------------------------------------
 
 (deftest llm-delta-grows-the-streaming-buffer
-  (testing ":llm/delta accumulates into :streaming while the stream is open"
-    (let [m0     {:streaming "" :streaming-open? true :delta-ch nil :db {} :width 40}
+  (testing ":llm/delta accumulates into :streaming while a turn is in flight"
+    (let [m0     {:streaming "" :delta-ch nil :db {:turn/in-flight? true} :width 40}
           [m1 c] (app/update-model m0 {:type :llm/delta :delta "Hel"})
           [m2 _] (app/update-model m1 {:type :llm/delta :delta "lo"})]
       (is (= "Hello" (:streaming m2)))
@@ -338,14 +308,14 @@
 (deftest db-update-clears-the-streaming-buffer
   (testing "a committed snapshot clears the in-progress stream"
     (let [[m _] (app/update-model
-                 {:streaming "partial reply" :streaming-open? true :db-ch nil :db {} :width 40}
+                 {:streaming "partial reply" :db-ch nil :db {:turn/in-flight? true} :width 40}
                  {:type :runtime/db-updated
                   :db {:conversation [{:role :assistant :content "partial reply"}]}})]
       (is (= "" (:streaming m))))))
 
 (deftest deltas-after-commit-do-not-resurrect-a-ghost-turn
   (testing "a straggler delta arriving after the assistant turn commits is dropped"
-    (let [open   {:streaming "" :streaming-open? true :db {} :width 40 :delta-ch nil :db-ch nil}
+    (let [open   {:streaming "" :db {:turn/in-flight? true} :width 40 :delta-ch nil :db-ch nil}
           [m1 _] (app/update-model open {:type :llm/delta :delta "Hello there"})
           [m2 _] (app/update-model m1 {:type :runtime/db-updated
                                        :db {:conversation [{:role :user :content "hi"}
@@ -353,45 +323,45 @@
           [m3 _] (app/update-model m2 {:type :llm/delta :delta " there"})]
       (is (= "Hello there" (:streaming m1)) "deltas accumulate while open")
       (is (= "" (:streaming m2)) "the commit clears the buffer")
-      (is (false? (:streaming-open? m2)) "the commit closes the stream")
       (is (= "" (:streaming m3)) "the straggler does not re-grow a ghost turn"))))
 
 (deftest tool-call-turn-keeps-the-stream-open
   (testing "an assistant tool-call turn is an intermediate hop, not a commit"
-    (let [open   {:streaming "commentary" :streaming-open? true :db {} :width 40
+    (let [open   {:streaming "commentary" :db {:turn/in-flight? true} :width 40
                   :delta-ch nil :db-ch nil}
           [m1 _] (app/update-model open
                                    {:type :runtime/db-updated
-                                    :db {:conversation
+                                    :db {:turn/in-flight? true
+                                         :conversation
                                          [{:role :user :content "hi"}
                                           {:role :assistant :content ""
                                            :tool-calls [{:id "c1" :name :fs/read-file
                                                          :arguments {:path "a.txt"}}]}]}})
           [m2 _] (app/update-model m1 {:type :llm/delta :delta "Done!"})]
-      (is (true? (:streaming-open? m1)) "the stream stays open through the hop")
       (is (= "" (:streaming m1)) "the preview clears — its text committed with the turn")
       (is (= "Done!" (:streaming m2)) "the follow-up response still streams live"))))
 
 (deftest non-conversation-db-update-preserves-stream-preview
   (testing "a snapshot that didn't touch the conversation keeps the live preview"
     (let [conv  [{:role :user :content "hi"}]
-          m0    {:streaming "partial reply" :streaming-open? true
-                 :db {:conversation conv} :db-ch nil :width 40}
+          m0    {:streaming "partial reply"
+                 :db {:turn/in-flight? true :conversation conv} :db-ch nil :width 40}
           [m _] (app/update-model m0
                                   {:type :runtime/db-updated
-                                   :db {:conversation conv
+                                   :db {:turn/in-flight? true
+                                        :conversation conv
                                         :notifications/pending [{:id "n1" :type :reminder
                                                             :payload {:text "stretch"}}]}})]
       (is (= "partial reply" (:streaming m))
           "a reminder firing mid-stream does not wipe the preview"))))
 
 (deftest user-turn-commit-keeps-the-stream-open
-  (testing "committing the user turn leaves the stream open for the assistant's deltas"
-    (let [open   {:streaming "" :streaming-open? true :db {} :width 40 :delta-ch nil :db-ch nil}
+  (testing "the user turn arrives with the turn in flight, and the assistant's deltas follow"
+    (let [open   {:streaming "" :db {:turn/in-flight? true} :width 40 :delta-ch nil :db-ch nil}
           [m1 _] (app/update-model open {:type :runtime/db-updated
-                                         :db {:conversation [{:role :user :content "hi"}]}})
+                                         :db {:turn/in-flight? true
+                                              :conversation [{:role :user :content "hi"}]}})
           [m2 _] (app/update-model m1 {:type :llm/delta :delta "Hi!"})]
-      (is (true? (:streaming-open? m1)) "a user-turn commit does not close the stream")
       (is (= "Hi!" (:streaming m2)) "subsequent deltas are still accepted"))))
 
 ;; ---------------------------------------------------------------------------
@@ -641,14 +611,14 @@
       (is (empty? @events)            "no :user/message dispatched"))))
 
 (deftest enter-on-multiline-buffer-dispatches-full-text
-  (testing "Enter on a buffer with embedded \\n dispatches the whole text as one :user/message"
+  (testing "Enter on a buffer with embedded \\n sends the whole text as one event"
     (let [events  (atom [])
           model   {:input "line one\nline two" :dispatch! #(swap! events conj %)}
           [m cmd] (app/update-model model (msg/key-press :enter))]
       (is (= "" (:input m)) "buffer cleared after submit")
       (is (some? cmd))
       ((:fn cmd))
-      (is (= [{:event/type :user/message :content "line one\nline two"}] @events)
+      (is (= [{:event/type :input/submitted :text "line one\nline two"}] @events)
           "full multiline text dispatched as a single event"))))
 
 (deftest single-line-enter-submit-regression
@@ -658,7 +628,7 @@
                                     (msg/key-press :enter))]
       (is (= "" (:input m)))
       ((:fn cmd))
-      (is (= [{:event/type :user/message :content "hello"}] @events)))))
+      (is (= [{:event/type :input/submitted :text "hello"}] @events)))))
 
 (deftest history-navigation-regression-after-multiline
   (testing "↑/↓ history navigation works correctly after multiline infrastructure is in place"
@@ -678,8 +648,9 @@
 (def ^:private refresh #'app/refresh-conversation)
 
 (defn- md-model [md? streaming]
-  {:width 40 :height 30 :streaming streaming :streaming-open? true
-   :db {:conversation [{:role :assistant :content "# T\n\n**bold** and `code`"}]
+  {:width 40 :height 30 :streaming streaming
+   :db {:turn/in-flight? true
+        :conversation [{:role :assistant :content "# T\n\n**bold** and `code`"}]
         :settings {:markdown md?}}})
 
 (defn- counting-render [f]
@@ -717,9 +688,9 @@
 ;; ---------------------------------------------------------------------------
 
 (def ^:private test-resources
-  [{:server :everything :uri "demo://resource/static/document/architecture.md"
+  [{:label "everything:demo://resource/static/document/architecture.md"
     :name "architecture.md" :mime-type "text/markdown" :description "architecture"}
-   {:server :everything :uri "demo://notes" :name "notes" :mime-type "text/plain"}])
+   {:label "everything:demo://notes" :name "notes" :mime-type "text/plain"}])
 
 (defn- mention-model []
   (first ((app/init {:db-ch nil :watch-cmd nil :dispatch! identity

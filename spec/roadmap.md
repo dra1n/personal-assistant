@@ -1994,7 +1994,10 @@ converted to a client of it — proving the seam with one real consumer.
 The decisions this section leaves open were settled on 2026-12-25 and are recorded in
 [the phase's requirements](2026-09-04-core-ui-split/requirements.md#decisions-settled-in-group-1).
 Where the two differ, the requirements win: `:session/extract` and `:history/page` are dropped,
-`:session/hello` is `:client/hello`, and the module split comes first rather than last.
+`:session/hello` is `:client/hello`, and the module split comes first rather than last. The
+messages as built are described in `protocol/src/pa/protocol.cljc`: what a person types is one
+`:input/submitted` event, and the commands and MCP resources are part of the hello rather than
+ops of their own.
 
 ### Architecture principles
 

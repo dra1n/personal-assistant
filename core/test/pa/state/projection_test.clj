@@ -45,6 +45,16 @@
     (let [turn {:role :tool :tool-call-id "1" :content "ok"}]
       (is (= turn (project-turn turn))))))
 
+(deftest sessions-are-sent-without-where-they-are-kept
+  (let [db (projection/project-for-client
+            {:session/current {:id "1" :title "WAL" :provisional? false :path "/home/x/sessions/wal"}
+             :sessions/saved  [{:session/id "1" :session/title "WAL" :session/message-count 2
+                                :session/dir "/home/x/sessions/wal" :session/summary "long"}]})]
+    (is (= {:id "1" :title "WAL" :provisional? false} (:session/current db)))
+    (is (= "wal" (:session/name (first (:sessions/saved db)))))
+    (is (not (str/includes? (pr-str db) "/home/x"))))
+  (is (nil? (:session/current (projection/project-for-client {:session/current nil})))))
+
 (deftest identity-is-names-and-motd
   (let [db (projection/project-for-client
             {:identity {:identity      {:front-matter {:name "Ada" :traits ["calm"]} :prose "secret"}
