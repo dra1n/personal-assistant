@@ -98,6 +98,9 @@ bin/test         # every module
 bin/test core    # one
 ```
 
+CI runs them on Linux and macOS for every pull request, and starts a core from the packaged jar
+(`.github/workflows/ci.yml`).
+
 ---
 
 ## Project Layout

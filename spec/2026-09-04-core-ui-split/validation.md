@@ -89,7 +89,7 @@ runtime state grows without bound over a month-long process.
 
 ### Integration
 
-- [ ] **TUI in daily use over the socket**: a full conversation with tool calls and MCP
+- [x] **TUI in daily use over the socket**: a full conversation with tool calls and MCP
       resources works end to end over the wire; @-mention completion and the
       model name in the header come from `:client/hello`
 - [x] Two TUIs attached to one core simultaneously: both render the same conversation, a
@@ -111,8 +111,6 @@ runtime state grows without bound over a month-long process.
 - Nothing has been loaded into launchd, so the three items that involve it are open: `ada stop`
   against a managed core, a launchd stop, and the agent surviving a logout and a `kill -9`. The
   command the agent would run was run by hand, and `ada stop` does save the open session.
-- Every run of the real app used a stand-in for the model, and no MCP server was connected. Daily
-  use over the socket is merge criterion 3.
 - Portal itself was not opened. That the state still reaches `tap>` is tested.
 
 ## Merge criteria
