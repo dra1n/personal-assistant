@@ -1,5 +1,6 @@
 (ns pa.runtime.executor-test
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
+            [pa.wait :refer [eventually]]
             [pa.runtime.executor :as executor]
             [pa.state.db :as db]))
 
@@ -61,11 +62,10 @@
 (deftest dispatch-later-effect-fires-after-delay
   (testing ":dispatch-later fires dispatch! after the specified delay"
     (executor/execute-effect :dispatch-later
-                             {:event {:event/type :test/delayed} :delay-ms 50}
+                             {:event {:event/type :test/delayed} :delay-ms 300}
                              (make-ctx))
     (is (= 0 (count @dispatched)))
-    (Thread/sleep 100)
-    (is (= 1 (count @dispatched)))
+    (is (eventually #(= 1 (count @dispatched))))
     (is (= :test/delayed (:event/type (first @dispatched))))))
 
 ;; ---------------------------------------------------------------------------
@@ -103,7 +103,7 @@
           sink     (fn [v] (reset! received v))]
       (add-tap sink)
       (executor/execute-effect :tap :test-tap-value (make-ctx))
-      (Thread/sleep 50)
+      (eventually #(some? @received))
       (remove-tap sink)
       (is (= :test-tap-value @received)))))
 

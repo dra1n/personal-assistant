@@ -1,5 +1,6 @@
 (ns pa.runtime.dispatcher-test
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
+            [pa.wait :refer [eventually]]
             [clojure.core.async :as async]
             [integrant.core :as ig]
             [pa.runtime.dispatcher]
@@ -48,7 +49,7 @@
                      (fn [coeffects] (reset! received coeffects)))]
       (try
         ((:dispatch! d) {:event/type :test/ping :payload 42})
-        (Thread/sleep 50)
+        (eventually #(some? @received))
         (is (some? @received))
         (is (= :test/ping (get-in @received [:event :event/type])))
         (is (= 42 (get-in @received [:event :payload])))
@@ -62,7 +63,7 @@
                      (fn [coeffects] (reset! received coeffects)))]
       (try
         ((:dispatch! d) {:event/type :test/stamp})
-        (Thread/sleep 50)
+        (eventually #(some? @received))
         (is (uuid? (get-in @received [:event :event/id])))
         (is (inst? (get-in @received [:event :event/timestamp])))
         (finally (stop-dispatcher d))))))
@@ -87,7 +88,7 @@
       (try
         ((:dispatch! d) {:event/type :test/boom})
         ((:dispatch! d) {:event/type :test/after :payload 7})
-        (Thread/sleep 50)
+        (eventually #(some? @received))
         (is (some? @received) "the event after the throwing one was still processed")
         (is (= 7 (get-in @received [:event :payload])))
         (finally (stop-dispatcher d))))))

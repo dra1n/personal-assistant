@@ -19,7 +19,8 @@
             [pa.llm.component]
             [pa.scheduler.core]
             [pa.tools.fs.policy]
-            [pa.tools.mcp.policy :as policy]))
+            [pa.tools.mcp.policy :as policy]
+            [pa.wait :refer [eventually]]))
 
 (defn- start-test-system []
   (let [cfg (-> (config/system-config)
@@ -76,7 +77,7 @@
           sink     (fn [v] (swap! received conj v))]
       (add-tap sink)
       (tap> :hello-phase-0)
-      (Thread/sleep 50)
+      (eventually #(some #{:hello-phase-0} @received))
       (remove-tap sink)
       ;; Contains, not equals: tap> is process-global, and the full-system
       ;; tests above leave async db-transition taps that can land in this

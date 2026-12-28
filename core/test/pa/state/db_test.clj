@@ -1,5 +1,6 @@
 (ns pa.state.db-test
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
+            [pa.wait :refer [eventually]]
             [integrant.core :as ig]
             [pa.runtime.dispatcher]
             [pa.runtime.executor :as executor]
@@ -57,11 +58,9 @@
       (try
         (registry/reg-handler :test/ping (fn [_] {}))
         ((:dispatch! d) {:event/type :test/ping})
-        (Thread/sleep 50)
-        (is (= 1 (count (:events/recent @db/db))))
+        (is (eventually #(= 1 (count (:events/recent @db/db)))))
         ((:dispatch! d) {:event/type :test/ping})
-        (Thread/sleep 50)
-        (is (= 2 (count (:events/recent @db/db))))
+        (is (eventually #(= 2 (count (:events/recent @db/db)))))
         (finally (ig/halt-key! :pa.runtime/dispatcher d))))))
 
 (deftest events-recent-contains-stamped-events
@@ -70,7 +69,7 @@
       (try
         (registry/reg-handler :test/stamp (fn [_] {}))
         ((:dispatch! d) {:event/type :test/stamp})
-        (Thread/sleep 50)
+        (eventually #(seq (:events/recent @db/db)))
         (let [event (first (:events/recent @db/db))]
           (is (= :test/stamp (:event/type event)))
           (is (uuid? (:event/id event)))
@@ -82,8 +81,7 @@
     (let [d (ig/init-key :pa.runtime/dispatcher {:config {:env :test}})]
       (try
         ((:dispatch! d) {:event/type :test/no-handler-here})
-        (Thread/sleep 50)
-        (is (= 1 (count (:events/recent @db/db))))
+        (is (eventually #(= 1 (count (:events/recent @db/db)))))
         (finally (ig/halt-key! :pa.runtime/dispatcher d))))))
 
 ;; ---------------------------------------------------------------------------

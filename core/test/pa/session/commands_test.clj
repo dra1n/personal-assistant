@@ -5,6 +5,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing use-fixtures]]
+            [pa.wait :refer [eventually]]
             [integrant.core :as ig]
             [pa.commands.args :as args]
             [pa.commands.builtin]
@@ -75,10 +76,6 @@
              (finally (async/close! (:channel disp))
                       (reset! db/db before)
                       (delete-tree! home)))))))
-
-(defn- eventually [pred]
-  (loop [n 300]
-    (or (pred) (when (pos? n) (Thread/sleep 10) (recur (dec n))))))
 
 (defn- command! [name raw]
   (let [spec (commands/get-command name)]

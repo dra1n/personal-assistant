@@ -1,13 +1,15 @@
 (ns pa.tools.mcp.registry-test
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing use-fixtures]]
+            [pa.wait :refer [eventually]]
             [integrant.core :as ig]
             [pa.tools.mcp.client :as client]
             [pa.tools.mcp.policy :as policy]
             [pa.tools.mcp.registry :as registry]
             [pa.commands.registry :as commands]
             [pa.tools.registry :as tools]
-            [taoensso.timbre :as log]))
+            [taoensso.timbre :as log])
+  (:import [java.util.concurrent CountDownLatch TimeUnit]))
 
 (use-fixtures :each
   (fn [f]
@@ -88,15 +90,15 @@
 
 (deftest servers-connect-concurrently
   (testing "startup costs the slowest server's budget, not the sum of all of them"
-    (let [conns (into {} (map (juxt identity fake-conn)) [:a :b :c :d])]
-      (with-redefs [client/connect (fn [nm _] (Thread/sleep 300) (get conns nm))
+    (let [conns   (into {} (map (juxt identity fake-conn)) [:a :b :c :d])
+          waiting (CountDownLatch. 4)]
+      ;; None answers before all four have been asked.
+      (with-redefs [client/connect (fn [nm _]
+                                     (.countDown waiting)
+                                     (when (.await waiting 5 TimeUnit/SECONDS) (get conns nm)))
                     client/supports? (constantly false)
                     client/close! (constantly nil)]
-        (let [start   (System/currentTimeMillis)
-              entries (registry/connect-all (pol {:a {} :b {} :c {} :d {}}))
-              elapsed (- (System/currentTimeMillis) start)]
-          (is (= 4 (count entries)))
-          (is (< elapsed 900) (str "took " elapsed "ms — serial would be ~1200ms")))))))
+        (is (= 4 (count (registry/connect-all (pol {:a {} :b {} :c {} :d {}})))))))))
 
 (deftest a-server-that-overruns-its-budget-is-skipped-and-reaped
   (testing "an abandoned connect never leaves an orphaned client behind"
@@ -111,8 +113,7 @@
                        (policy/build-policy {:late {:command "fake" :connect-timeout-ms 1}}))]
           (is (empty? entries) "the overrunning server is not part of the registry")
           ;; the late arrival is disconnected in the background
-          (Thread/sleep 900)
-          (is (closed? late) "and is disconnected once it finally answers"))))))
+          (is (eventually #(closed? late)) "and is disconnected once it finally answers"))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Cached listings

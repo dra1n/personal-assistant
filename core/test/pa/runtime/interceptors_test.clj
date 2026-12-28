@@ -1,5 +1,6 @@
 (ns pa.runtime.interceptors-test
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
+            [pa.wait :refer [eventually]]
             [integrant.core :as ig]
             [pa.runtime.dispatcher]
             [pa.runtime.interceptors :as interceptors]
@@ -216,7 +217,6 @@
                   {:db (assoc db :smoke-passed true)}))]
       (try
         ((:dispatch! d) {:event/type :test/chain-smoke})
-        (Thread/sleep 50)
-        (is (true? (:smoke-passed @db/db)))
+        (is (eventually #(:smoke-passed @db/db)))
         (is (= 1 (count (:events/recent @db/db))))
         (finally (stop-dispatcher d))))))

@@ -2,6 +2,7 @@
   (:require [clojure.core.async :as async]
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is use-fixtures]]
+            [pa.wait :refer [eventually]]
             [integrant.core :as ig]
             [pa.scheduler.core]
             [pa.scheduler.tasks :as tasks]
@@ -101,10 +102,9 @@
     ;; wait for fire-at to pass, then trigger a tick
     (Thread/sleep 80)
     (async/put! tick-ch :tick)
-    (Thread/sleep 50) ; let go-loop process
-    (ig/halt-key! :pa/scheduler s)
-    (is (some #(= :reminder/due (:event/type %)) @(:dispatched d))
-        ":reminder/due dispatched after tick when task becomes due")))
+    (is (eventually #(some (comp #{:reminder/due} :event/type) @(:dispatched d)))
+        ":reminder/due dispatched after tick when task becomes due")
+    (ig/halt-key! :pa/scheduler s)))
 
 (deftest ticker-does-not-fire-task-before-due
   (let [task    (future-task :reminder/due {:text "not yet"} 999999)

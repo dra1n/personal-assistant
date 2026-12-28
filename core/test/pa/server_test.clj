@@ -124,7 +124,7 @@
         (open-socket port secret :deaf? true)
         (is (true? (deref (:closed (deref connection 5000 nil)) 5000 false)))))
     (let [connection (promise)]
-      (with-server (fake-core connection) {:quiet-ms 100}
+      (with-server (fake-core connection) {:quiet-ms 500}
         (fn [port {:keys [secret]}]
           (let [{:keys [closed]} (open-socket port secret)]
-            (is (= ::open (deref closed 1000 ::open)) "one that is only quiet stays")))))))
+            (is (= ::open (deref closed 2000 ::open)) "one that is only quiet stays")))))))
