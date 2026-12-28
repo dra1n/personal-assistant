@@ -1,10 +1,10 @@
 (ns pa.session.recovery-test
   "Crash recovery, driven through a real dispatcher so a promotion takes the
   same event path a clean quit does."
-  (:require [clojure.core.async :as async]
-            [clojure.java.io :as io]
+  (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing use-fixtures]]
+            [pa.wait :refer [stop-dispatcher!]]
             [integrant.core :as ig]
             [pa.llm.provider :as provider]
             [pa.runtime.dispatcher]
@@ -79,7 +79,7 @@
       (f store)
       (finally
         (ig/halt-key! :pa.session/recovery component)
-        (async/close! (:channel dispatcher))))))
+        (stop-dispatcher! dispatcher)))))
 
 (defn- naming-llm
   "Names every session by the opening question, recording the naming calls, and
@@ -179,7 +179,7 @@
       (recovery/recover! found (:dispatch! disp))
       (is (= active ((:current store))))
       (is (= [(:session/dir active)] (session/provisional-dirs (root))))
-      (finally (async/close! (:channel disp))))))
+      (finally (stop-dispatcher! disp)))))
 
 (deftest a-damaged-orphan-is-still-recovered
   (testing "a crash mid-append truncates the last line, and may lose the sidecar"
@@ -277,4 +277,4 @@
       (is (= "WAL" (get-in (db/current-db) [:session/current :title])))
       (finally
         (ig/halt-key! :pa.session/recovery rec)
-        (async/close! (:channel disp))))))
+        (stop-dispatcher! disp)))))

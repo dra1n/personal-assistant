@@ -2,7 +2,7 @@
   (:require [clojure.core.async :as async]
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is use-fixtures]]
-            [pa.wait :refer [eventually]]
+            [pa.wait :refer [eventually stop-dispatcher!]]
             [integrant.core :as ig]
             [pa.runtime.dispatcher]
             [pa.scheduler.core]
@@ -153,7 +153,7 @@
                                                :tick-ch-fn (constantly (async/chan))})]
     (try (f (:dispatch! dispatcher))
          (finally (ig/halt-key! :pa/scheduler scheduler)
-                  (async/close! (:channel dispatcher))))))
+                  (stop-dispatcher! dispatcher)))))
 
 (defn- pending [] (queries/notifications (db/current-db)))
 (defn- files [dir] (vec (.list (io/file *root* dir))))
