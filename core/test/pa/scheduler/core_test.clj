@@ -4,10 +4,14 @@
             [clojure.test :refer [deftest is use-fixtures]]
             [pa.wait :refer [eventually]]
             [integrant.core :as ig]
+            [pa.runtime.dispatcher]
             [pa.scheduler.core]
+            [pa.scheduler.handlers]
             [pa.scheduler.tasks :as tasks]
             [pa.state.db :as db]
-            [pa.state.transitions :as tr]))
+            [pa.state.queries :as queries]
+            [pa.state.transitions :as tr]
+            [pa.storage.notifications :as notifications]))
 
 ;; ---------------------------------------------------------------------------
 ;; Fixtures
@@ -130,10 +134,68 @@
     (ig/halt-key! :pa/scheduler s)
     (is (some #(= :reminder/due (:event/type %)) @(:dispatched d))
         ":reminder/due dispatched")
-    (is (not (.exists (io/file *root* "tasks/scheduled" (str (:task/id task) ".edn"))))
-        "task removed from tasks/scheduled/")
-    (is (.exists (io/file *root* "tasks/completed" (str (:task/id task) ".edn")))
-        "task present in tasks/completed/")))
+    (is (.exists (io/file *root* "tasks/scheduled" (str (:task/id task) ".edn")))
+        "its file is not touched before the reminder has been handled")
+    (is (= [:reminder/due :task/completed]
+           (filter #{:reminder/due :task/completed} (map :event/type @(:dispatched d)))))))
+
+;; ---------------------------------------------------------------------------
+;; A fired reminder outlives the process
+;; ---------------------------------------------------------------------------
+
+(defn- with-process
+  "Calls f with dispatch!, in what amounts to a new process on *root*."
+  [f]
+  (reset! db/db db/initial-db)
+  (let [dispatcher (ig/init-key :pa.runtime/dispatcher {:config {:env :test}})
+        scheduler  (ig/init-key :pa/scheduler {:fs         {:root *root*}
+                                               :dispatcher dispatcher
+                                               :tick-ch-fn (constantly (async/chan))})]
+    (try (f (:dispatch! dispatcher))
+         (finally (ig/halt-key! :pa/scheduler scheduler)
+                  (async/close! (:channel dispatcher))))))
+
+(defn- pending [] (queries/notifications (db/current-db)))
+(defn- files [dir] (vec (.list (io/file *root* dir))))
+
+(deftest a-fired-reminder-stays-until-it-is-dismissed
+  (.mkdirs (io/file *root* "notifications"))
+  (let [task (past-task :reminder/due {:text "stretch"})
+        id   (:task/id task)]
+    (tasks/write-task! *root* task)
+    (with-process
+      (fn [_]
+        (is (eventually #(= [(str id ".edn")] (files "tasks/completed"))))
+        (is (= [] (files "tasks/scheduled")))
+        (is (= [{:id id :type :reminder :due-at (:task/fire-at task) :payload {:text "stretch"}}]
+               (pending)))))
+    (with-process
+      (fn [dispatch!]
+        (is (eventually #(= [id] (map :id (pending)))) "the next process has it")
+        (dispatch! {:event/type :notification/dismiss :notification/id id})
+        (is (eventually #(empty? (files "notifications"))))))
+    (with-process
+      (fn [dispatch!]
+        (dispatch! {:event/type :test/marker})
+        (is (eventually #(some (comp #{:test/marker} :event/type) (:events/recent (db/current-db)))))
+        (is (empty? (pending)) "and once dismissed, no other does")))))
+
+(deftest a-crash-before-the-task-is-completed-fires-it-again-once
+  (.mkdirs (io/file *root* "notifications"))
+  (let [task (past-task :reminder/due {:text "stretch"})]
+    (tasks/write-task! *root* task)
+    (notifications/write! *root* {:id (:task/id task) :type :reminder :payload {:text "stretch"}})
+    (with-process
+      (fn [_]
+        (is (eventually #(seq (files "tasks/completed"))))
+        (is (= [(:task/id task)] (map :id (pending))))))))
+
+(deftest a-damaged-task-file-does-not-stop-the-others
+  (spit (io/file *root* "tasks/scheduled/torn.edn") "")
+  (tasks/write-task! *root* (past-task :reminder/due {:text "good"}))
+  (let [d (make-dispatcher)]
+    (ig/halt-key! :pa/scheduler (start! *root* d :tick-ch-fn (constantly (async/chan))))
+    (is (= 1 (count (filter #(= :reminder/due (:event/type %)) @(:dispatched d)))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Long-running behavior

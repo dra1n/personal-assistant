@@ -91,5 +91,6 @@
                 {:db {} :event {:event/type :command/rejected
                                 :event/id "id-1" :message "/markdown: bad value"}})
           note (last (queries/notifications (:db fx)))]
+      (is (not (contains? fx :notification/write)) "only reminders are kept on disk")
       (is (= "id-1" (:id note)))
       (is (= "/markdown: bad value" (get-in note [:payload :text]))))))

@@ -7,6 +7,7 @@
             [pa.scheduler.tasks :as tasks]
             [pa.state.db :as db]
             [pa.state.queries :as queries]
+            [pa.storage.notifications :as notifications]
             [taoensso.timbre :as log])
   (:import [java.time Instant]))
 
@@ -19,15 +20,16 @@
 ;; ---------------------------------------------------------------------------
 
 (defn- process-task!
-  "Fire task via event system; advance or complete on disk, update db via events."
+  "Fire task via event system. A repeating one is advanced on disk here; the rest is
+  up to the handlers."
   [root dispatch! task]
   (log/info "scheduler: firing" {:task/id (:task/id task) :task/type (:task/type task)})
   (dispatch! (merge {:event/type (:task/type task)} task))
   (if (:task/interval-ms task)
     (dispatch! {:event/type :task/advanced :task (tasks/advance-task! root task (now-ms))})
-    (do
-      (tasks/complete-task! root task)
-      (dispatch! {:event/type :task/completed :task/id (:task/id task)}))))
+    ;; Its file is moved when this is handled, which is after the event above. Should
+    ;; the process end before that, the task fires again instead of being lost.
+    (dispatch! {:event/type :task/completed :task/id (:task/id task) :task task})))
 
 ;; ---------------------------------------------------------------------------
 ;; Ticker — reads task state from db/db
@@ -71,6 +73,7 @@
 
     (effects/register! {:root root})
 
+    (dispatch! {:event/type :notifications/loaded :notifications (notifications/load-all root)})
     (dispatch! {:event/type :tasks/loaded :tasks loaded})
     ;; Catch-up: fire overdue tasks immediately using the freshly-loaded list
     ;; (db not yet populated — :tasks/loaded is still queued). process-task! is

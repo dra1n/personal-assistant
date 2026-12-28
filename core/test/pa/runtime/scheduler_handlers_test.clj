@@ -2,6 +2,7 @@
   (:require [clojure.test :refer [deftest is testing]]
             [pa.runtime.handlers]
             [pa.runtime.registry :as registry]
+            [pa.scheduler.handlers]
             [pa.state.db :as db]))
 
 (defn- handler [event-type]
@@ -10,7 +11,7 @@
 (defn- base-db [] db/initial-db)
 
 ;; ---------------------------------------------------------------------------
-;; :notifications/clear — pa.runtime.handlers
+;; :notifications/clear — pa.scheduler.handlers
 ;; ---------------------------------------------------------------------------
 
 (deftest notifications-clear-empties-list
@@ -27,7 +28,7 @@
       (is (= [] (get-in fx [:db :notifications/pending]))))))
 
 ;; ---------------------------------------------------------------------------
-;; :notification/dismiss — pa.runtime.handlers
+;; :notification/dismiss — pa.scheduler.handlers
 ;; ---------------------------------------------------------------------------
 
 (deftest notification-dismiss-removes-matching

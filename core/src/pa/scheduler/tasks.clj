@@ -1,7 +1,9 @@
 (ns pa.scheduler.tasks
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
-            [clojure.string :as str])
+            [clojure.string :as str]
+            [pa.storage.fs :as fs]
+            [taoensso.timbre :as log])
   (:import [java.util UUID]))
 
 ;; Task schema:
@@ -31,7 +33,7 @@
 (defn write-task!
   "Persist a task EDN to tasks/scheduled/<id>.edn. Returns the task."
   [root task]
-  (spit (task-file root (:task/id task)) (pr-str task))
+  (fs/replace-file! (task-file root (:task/id task)) (pr-str task))
   task)
 
 (defn delete-task!
@@ -39,14 +41,25 @@
   [root id]
   (.delete (task-file root id)))
 
+(defn- read-task [^java.io.File f]
+  (let [{:task/keys [id type fire-at interval-ms] :as task}
+        (try (let [v (edn/read-string (slurp f))] (when (map? v) v))
+             (catch Exception _ nil))]
+    (if (and (string? id) (qualified-keyword? type) (int? fire-at)
+             (or (nil? interval-ms) (int? interval-ms)))
+      task
+      (log/warn "skipping a scheduled task that cannot be read" {:path (str f)}))))
+
 (defn load-tasks
-  "Load all tasks from tasks/scheduled/. Returns a vector."
+  "Load all tasks from tasks/scheduled/. Returns a vector. A file that does not hold
+  a task is left where it is: one of them must not keep the core from starting."
   [root]
   (let [dir (io/file root "tasks" "scheduled")]
     (if (.isDirectory dir)
       (->> (.listFiles dir)
            (filter #(str/ends-with? (.getName %) ".edn"))
-           (mapv #(edn/read-string (slurp %))))
+           (keep read-task)
+           vec)
       [])))
 
 (defn complete-task!
@@ -54,7 +67,7 @@
   [root task]
   (let [dest (completed-file root (:task/id task))]
     (io/make-parents dest)
-    (spit dest (pr-str (assoc task :task/completed-at (System/currentTimeMillis))))
+    (fs/replace-file! dest (pr-str (assoc task :task/completed-at (System/currentTimeMillis))))
     (.delete (task-file root (:task/id task)))))
 
 (defn advance-task!

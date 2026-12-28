@@ -17,14 +17,6 @@
                     :conversation    (:conversation db)
                     :memory-snippets (or memories [])}))
 
-(registry/reg-handler :notifications/clear
-                      (fn [{:keys [db]}]
-                        {:db (tr/clear-notifications db)}))
-
-(registry/reg-handler :notification/dismiss
-                      (fn [{:keys [db event]}]
-                        {:db (tr/dismiss-notification db (:notification/id event))}))
-
 ;; ---------------------------------------------------------------------------
 ;; Settings handlers
 ;;

@@ -17,7 +17,10 @@
             [pa.ui.selector.view :as selector-view]
             [pa.ui.view.common :as common]
             [pa.ui.view.layout :as layout]
-            [pa.ui.view.markdown :as markdown]))
+            [pa.ui.view.markdown :as markdown])
+  (:import [java.time Instant ZoneId]
+           [java.time.format DateTimeFormatter]
+           [java.util Locale]))
 
 ;; --- conversation content ---------------------------------------------------
 
@@ -204,11 +207,19 @@
 
 ;; --- notifications ------------------------------------------------------------
 
+(def ^:private due-format
+  (DateTimeFormatter/ofPattern "d MMM HH:mm" Locale/ENGLISH))
+
+(defn- due-time [epoch-ms]
+  (.format (.atZone (Instant/ofEpochMilli epoch-ms) (ZoneId/systemDefault)) due-format))
+
 (defn- notification-text
   "Single-width characters only — a double-width glyph (an emoji clock) would
   throw off charm's char-count padding and shift the box border."
-  [{:keys [type payload]}]
-  (str (case type :reminder "Reminder: " "• ")
+  [{:keys [type payload due-at]}]
+  (str (case type
+         :reminder (str "Reminder" (when due-at (str ", " (due-time due-at))) ": ")
+         "• ")
        (or (:text payload) (pr-str payload))))
 
 (defn- notification-banner

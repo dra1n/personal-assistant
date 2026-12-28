@@ -5,6 +5,7 @@
             [pa.runtime.executor :as executor]
             [pa.scheduler.tasks :as tasks]
             [pa.storage.memory :as memory]
+            [pa.storage.notifications :as notifications]
             [taoensso.timbre :as log])
   (:import [java.time LocalDate]
            [java.time.format DateTimeFormatter]))
@@ -68,6 +69,20 @@
 (defmethod executor/execute-effect :task/delete [_ task-id _ctx]
   (let [{:keys [root]} @caps]
     (tasks/delete-task! root task-id)))
+
+(defmethod executor/execute-effect :task/complete [_ task _ctx]
+  (tasks/complete-task! (:root @caps) task))
+
+(defmethod executor/execute-effect :notification/write [_ notification _ctx]
+  (try
+    (notifications/write! (:root @caps) notification)
+    (catch Exception e
+      (log/error e "reminder could not be saved — it is shown, but a restart would lose it"
+                 {:id (:id notification)}))))
+
+;; params: the ids of notifications that have been dismissed
+(defmethod executor/execute-effect :notification/delete [_ ids _ctx]
+  (run! #(notifications/delete! (:root @caps) %) ids))
 
 (defmethod executor/execute-effect :reflection/run [_ _ ctx]
   (let [{:keys [root]} @caps

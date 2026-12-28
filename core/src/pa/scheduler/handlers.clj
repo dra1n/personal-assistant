@@ -1,6 +1,7 @@
 (ns pa.scheduler.handlers
   (:require [pa.runtime.registry :as registry]
             [pa.scheduler.tasks :as tasks]
+            [pa.state.queries :as queries]
             [pa.state.transitions :as tr]))
 
 ;; ---------------------------------------------------------------------------
@@ -24,10 +25,37 @@
                       (fn [{:keys [db event]}]
                         (let [notification {:id      (:task/id event)
                                             :type    :reminder
+                                            :due-at  (:task/fire-at event)
                                             :payload (:task/payload event)}]
-                          {:db    (tr/add-notification db notification)
-                           :tap   {:reminder/due notification}
-                           :trace {:event/type :reminder/due :task/id (:task/id event)}})))
+                          {:db                 (tr/add-notification db notification)
+                           :notification/write notification
+                           :tap                {:reminder/due notification}
+                           :trace              {:event/type :reminder/due :task/id (:task/id event)}})))
+
+;; Those an earlier process fired and nobody has dismissed.
+(registry/reg-handler :notifications/loaded
+                      (fn [{:keys [db event]}]
+                        {:db (reduce tr/add-notification db (:notifications event))}))
+
+;; ---------------------------------------------------------------------------
+;; Dismissing. Only reminders are kept on disk (see :reminder/due).
+;; ---------------------------------------------------------------------------
+
+(defn- dismiss [db db' dismissed?]
+  (let [ids (for [{:keys [id type]} (queries/notifications db)
+                  :when (and (= :reminder type) (dismissed? id))]
+              id)]
+    (cond-> {:db db'}
+      (seq ids) (assoc :notification/delete (vec ids)))))
+
+(registry/reg-handler :notifications/clear
+                      (fn [{:keys [db]}]
+                        (dismiss db (tr/clear-notifications db) (constantly true))))
+
+(registry/reg-handler :notification/dismiss
+                      (fn [{:keys [db event]}]
+                        (let [id (:notification/id event)]
+                          (dismiss db (tr/dismiss-notification db id) #(= id %)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Task commands
@@ -64,4 +92,5 @@
 
 (registry/reg-handler :task/completed
                       (fn [{:keys [db event]}]
-                        {:db (tr/remove-scheduled-task db (:task/id event))}))
+                        (cond-> {:db (tr/remove-scheduled-task db (:task/id event))}
+                          (:task event) (assoc :task/complete (:task event)))))
