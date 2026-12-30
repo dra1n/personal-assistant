@@ -3,6 +3,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing use-fixtures]]
+            [pa.wait :refer [stop-dispatcher!]]
             [integrant.core :as ig]
             [pa.commands.builtin]
             [pa.protocol :as protocol]
@@ -120,7 +121,7 @@
                                         {:dispatcher dispatcher :streams streams})]
     (try (f connect! streams (:dispatch! dispatcher))
          (finally
-           (async/close! (:channel dispatcher))
+           (stop-dispatcher! dispatcher)
            (ig/halt-key! :pa.runtime/streams streams)
            (run! io/delete-file (reverse (file-seq home)))))))
 

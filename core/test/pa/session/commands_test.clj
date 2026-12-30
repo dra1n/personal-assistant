@@ -5,7 +5,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing use-fixtures]]
-            [pa.wait :refer [eventually]]
+            [pa.wait :refer [eventually stop-dispatcher!]]
             [integrant.core :as ig]
             [pa.commands.args :as args]
             [pa.commands.builtin]
@@ -73,7 +73,7 @@
       (binding [*root* (:root store) *store* store *dispatch!* (:dispatch! disp) *llm* llm
                 *memories* memories]
         (try (f)
-             (finally (async/close! (:channel disp))
+             (finally (stop-dispatcher! disp)
                       (reset! db/db before)
                       (delete-tree! home)))))))
 

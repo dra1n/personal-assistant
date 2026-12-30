@@ -46,6 +46,9 @@ jobs:
         run: |
           clojure -P
           for module in protocol core ui-tui app-tui; do (cd "$module" && clojure -P -M:test); done
+      - name: Build the notifier
+        if: runner.os == 'macOS'
+        run: notifier-macos/build
       - name: Run the tests
         shell: bash
         run: bin/run-tests 2>&1 | tee "$RUNNER_TEMP/test.log"

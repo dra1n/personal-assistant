@@ -10,12 +10,16 @@ say what is being built. Read the relevant phase spec before changing its code.
     core/       the assistant, with no UI library on its classpath
     ui-tui/     the terminal client
     app-tui/    both in one process, for development, and dev/
+    notifier-macos/  Ada.app, in Swift: posts reminders as macOS notifications
 
 Core never requires a UI namespace, and `ui-tui` never requires core: it knows only
 what the protocol carries. Each module's tests run without the other, so a require
 that crosses the line fails there.
 Core's components are in `core/resources/system.edn`; an app adds its own in a
 fragment (`app-tui/resources/app-tui.edn`).
+
+`Ada.app` is a child process of the daemon, not a client: `pa.notifier` runs it and says
+what its buttons mean. It decides nothing itself.
 
 ## Architecture rules
 
@@ -47,7 +51,7 @@ fragment (`app-tui/resources/app-tui.edn`).
     bin/ada             # a terminal client; starts the core if none is running
     bin/ada daemon      # the core alone, in the foreground
     clojure -M:run      # both in one process, as the REPL has them
-    bin/ada help        # start, status, stop, logs, install-agent
+    bin/ada help        # start, status, stop, logs, install-agent, install-notifier
 
 The core keeps running when clients quit, with the code and environment it started
 with: `ada stop` before trying a change to it. One core per `PA_HOME`: a second, a REPL's included, is refused. To run one beside

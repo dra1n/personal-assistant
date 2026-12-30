@@ -54,11 +54,11 @@
                                   :mcp/registry       mcp
                                   :http               (http/hato-client)
                                   :emit-delta!        (:publish-delta! streams (constantly nil))
-                                  :publish-state!     (:publish-state! streams (constantly nil))}}]
-    (async/go-loop []
-      (when-let [event (async/<! ch)]
-        (process-event! event system-context)
-        (recur)))
+                                  :publish-state!     (:publish-state! streams (constantly nil))}}
+        ended (async/go-loop []
+                (when-let [event (async/<! ch)]
+                  (process-event! event system-context)
+                  (recur)))]
     (when (seq (:history history))
       (dispatch! {:event/type :history/loaded
                   :entries    (:history history)}))
@@ -70,6 +70,8 @@
                   :settings   settings}))
     (log/info "dispatcher started")
     {:channel   ch
+     ;; Closes once channel is closed and every event left in it has been handled.
+     :ended     ended
      :dispatch! dispatch!}))
 
 (defmethod ig/halt-key! :pa.runtime/dispatcher [_ {:keys [channel dispatch!]}]

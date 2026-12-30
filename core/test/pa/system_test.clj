@@ -17,6 +17,7 @@
             [pa.db.sqlite]
             [pa.memory.indexer]
             [pa.llm.component]
+            [pa.notifier]
             [pa.scheduler.core]
             [pa.tools.fs.policy]
             [pa.tools.mcp.policy :as policy]

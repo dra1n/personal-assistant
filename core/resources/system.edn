@@ -65,6 +65,11 @@
                            :events     #ig/ref :storage/events
                            :dispatcher #ig/ref :pa.runtime/dispatcher}
 
+ ;; Switched on by the daemon only, so that neither a REPL nor a test shows anything.
+ :pa/notifier             {:logging #ig/ref :pa.logging/timbre}
+
  :pa/scheduler            {:logging    #ig/ref :pa.logging/timbre
+                           ;; Not read: overdue reminders fire while this starts.
+                           :notifier   #ig/ref :pa/notifier
                            :fs         #ig/ref :storage/fs
                            :dispatcher #ig/ref :pa.runtime/dispatcher}}

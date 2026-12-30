@@ -2,6 +2,7 @@
   (:require [clojure.core.async :as async]
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing use-fixtures]]
+            [pa.wait :refer [stop-dispatcher!]]
             [integrant.core :as ig]
             [pa.runtime.dispatcher]
             [pa.runtime.handlers]
@@ -77,7 +78,7 @@
 (defn- with-dispatcher [f & {:as opts}]
   (let [d (ig/init-key :pa.runtime/dispatcher (assoc opts :streams *streams*))]
     (try (f (:dispatch! d))
-         (finally (async/close! (:channel d))))))
+         (finally (stop-dispatcher! d)))))
 
 (deftest a-change-is-published-with-its-revision
   (registry/reg-handler :test/change (fn [{:keys [db event]}] {:db (assoc db :n (:n event))}))

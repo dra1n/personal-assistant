@@ -64,6 +64,7 @@
 | Choice | Rationale |
 |---|---|
 | **charm.clj** | TUI library suited for terminal apps; acts as a runtime client and observability surface, not the assistant itself |
+| **Swift**, for `Ada.app` only | macOS lets only an app with a bundle post notifications with buttons. One file, built with `swiftc`; it decides nothing, the core does |
 
 **Open question:** charm.clj is relatively young — maturity and maintenance trajectory should be reassessed before Phase 0 begins.
 
