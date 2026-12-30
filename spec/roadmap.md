@@ -2256,13 +2256,13 @@ OS-managed path is the real answer rather than a nice-to-have.
   invisible to the phone connecting at 9am for a reminder that came due
   overnight — the exact case this phase exists to serve. The core runs until it
   is told to stop.
-- [ ] `ada install-agent`: a launchd LaunchAgent (`RunAtLoad` + `KeepAlive`)
+- [x] `ada install-agent`: a launchd LaunchAgent (`RunAtLoad` + `KeepAlive`)
   invoking `ada daemon`, logging to `<PA_HOME>/logs/daemon.log`. Optional while
   the TUI is the only client and autostart covers it; mandatory the moment a
   client exists that cannot spawn its own core. Note the interaction — `ada
   stop` against a `KeepAlive` job is restarted immediately, so it has to detect
   a managed core and say so rather than appearing to do nothing.
-  **Open:** built, but never loaded into launchd.
+  Seen running under launchd in Phase 11c.
 - [x] Package the core as an uberjar, or at least a precomputed classpath.
   `bin/ada` is `cd <checkout> && exec clojure -M:run`; a `KeepAlive` job that
   re-resolves deps from a git checkout on every restart fails exactly when the
