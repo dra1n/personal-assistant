@@ -1768,7 +1768,7 @@ Out of scope: concurrent sessions (one is active, period — the multi-client
 question of what `/load` means with two clients attached belongs to Phase 11,
 which is where multiple clients first exist); branching or forking a session;
 cross-session search beyond what filenames and `session.edn` give you for free
-(semantic search over sessions is a Phase 12 memory concern, not a storage
+(semantic search over sessions is a Phase 13 memory concern, not a storage
 one); and any migration of memory records already extracted under the
 single-log regime.
 
@@ -2428,7 +2428,212 @@ client of `pa.protocol`: a client that is always connected would keep the sessio
 
 ---
 
-## Phase 12 — Personality & Long-Term Evolution
+## Phase 12 — Skills
+
+Goal: Teach the assistant a way of doing something by adding a folder, with no code. The format is
+the open [Agent Skills](https://agentskills.io/specification) one, unchanged, so a skill written
+for Claude Code can be used here and the other way round.
+
+A skill is a folder with a `SKILL.md`: `name` and `description` in the front-matter, instructions
+below it, and any files they refer to. The prompt always carries the names and descriptions. The
+instructions are read when the model or the person asks for them.
+
+- [ ] Load skills from `<PA_HOME>/skills/<name>/SKILL.md`: a `:skills/load` effect scans the folder
+  and dispatches `:skills/loaded`. A skill that cannot be read, or has no description, is skipped
+  with a warning, and never keeps the core from starting
+- [ ] Share the front-matter parser, now private to `pa.storage.identity`
+- [ ] List skills in the system message, before the memories, which change with every message. With
+  no skills there is no section
+- [ ] Add a `skill/read` tool that takes a skill's name and optionally one of its files. It cannot
+  read outside that skill's folder. `fs/read-file` will not do, because the folder is not in the
+  allowlist, and staying out of it is what keeps the assistant from rewriting its own skills
+- [ ] Make each skill a slash command, `/<name> [text]`. The event that is stored holds the
+  instructions, so that replay does not need the skill to be installed still
+- [ ] Never let a skill replace a command that exists: `reg-command` overwrites without a word
+- [ ] Keep the instructions out of what clients are sent (`pa.state.projection`), and out of
+  `:attachments`, which the model is told never to take instructions from
+- [ ] Add `/skills`, which scans the folder again and lists what is installed
+- [ ] Write tests: a malformed skill, a path that leads out of the folder, a name that is taken, and
+  replay of a session whose skill is gone
+
+Out of scope: running a skill's scripts, which is Phase 12d. Claude Code's own additions to the
+format (`context: fork`, inline shell commands, hooks) are left out too, and so is enforcing
+`allowed-tools`.
+
+Also out of scope: telling a connected client about a new skill. The command list is sent once, with
+the hello, so after `/skills` the new skill runs, but it is offered while typing only once the client
+is restarted.
+
+---
+
+## Phase 12b — Sharing Skills
+
+Goal: One command adds a skill somebody else wrote, and sharing one takes no more than pushing its
+folder to git. There is no registry and no package format.
+
+    ada skill add owner/repo[/path]     # or a git URL, or a local folder
+    ada skill list
+    ada skill update [name]
+    ada skill remove <name>
+
+- [ ] `ada skill add`: fetch into a temporary folder, check it by the rules Phase 12 loads by, show
+  the description and the files, ask, and only then copy it into `<PA_HOME>/skills/`. A skill is
+  text the model obeys, so nothing is installed unseen
+- [ ] Let the person choose when a repository holds several skills
+- [ ] Refuse to replace a skill that is already installed; that is what `update` is for
+- [ ] Warn when a skill has scripts, which will not be run until Phase 12d
+- [ ] Record where a skill came from and at which commit, outside its `SKILL.md`
+- [ ] `ada skill update`: show what changed before replacing anything, and say so when the installed
+  copy was edited by hand
+- [ ] `ada skill list` and `ada skill remove`
+- [ ] Document writing, sharing and adding a skill in the README
+- [ ] Write tests against a local git repository, without the network
+
+---
+
+## Phase 12c — Tools off the Loop, Approvals and Folder Access
+
+Goal: A tool may take minutes, or wait for the person to allow it, while the assistant goes on
+answering its clients. Scripts need both, and so do tools there are already: `:tool/invoke` calls the
+tool on the dispatcher's loop, so a slow page or MCP server stops everything until it answers. The
+folders tools may use can be changed from a client, instead of in a file followed by a restart.
+
+- [ ] Run tools in a `future`, dispatching the same `:tool/result`. The calls of one turn still run
+  one after another
+- [ ] Hold back what would break a turn that is waiting for a tool. A message sent meanwhile lands
+  between the call and its result, which providers reject, and `/clear` removes the call its result
+  belongs to. `/load` and `/new` are refused already
+- [ ] Give every tool call a time limit, after which the model gets an error as its result
+- [ ] Add `/stop`, which ends the running tool, or refuses the one waiting for approval, and lets the
+  turn finish
+- [ ] Let a tool's spec say that it needs approval. A handler then records the pending request in the
+  db instead of returning `:tool/invoke`; the answer starts the tool, or gives the model a refusal as
+  its result
+- [ ] Show the request in clients: add it to the projection and a prompt to the TUI, with what will
+  run and its arguments in full. The answers are once, always and no
+- [ ] Accept the answer as an event of its own in `pa.protocol`, naming the request it answers, and
+  raise the version: an older client would show a turn that never ends. The first answer counts when
+  several clients are connected
+- [ ] Refuse the request when the session is left unattended. A turn in flight keeps the session
+  open, so a request nobody will answer would keep it open for good
+- [ ] Add `/allow <path> [read|write]`, which adds a folder to the allowlist in `tools.md` and applies it
+  at once; `/allow` alone lists what is allowed, and `/disallow <path>` takes a folder off. The list
+  is now edited by hand and read once, when the core starts. `write` gives both, since it does not
+  imply `read` in the file, and is what is meant without either. A `deny` in the file still wins
+- [ ] Refuse to allow `/`, the home folder, or anything that holds or is inside `<PA_HOME>`: the
+  assistant could then change its own instructions, or this list
+- [ ] Accept folders with spaces in their names, which the allowlist cannot express
+- [ ] When a tool is refused a folder, ask the person instead: once, always (the same as `/allow`) or
+  no. The model can cause the question but never answer it, and has no tool that changes the list
+- [ ] Tell the model which folders it may use. It learns this today only by being refused
+- [ ] Write tests: each answer, a late or second answer, a client leaving, a shutdown while a tool
+  runs, and `/load` of a session that ended with a request pending
+
+Out of scope: asking before tools that exist today, such as `fs/delete`. The means will be there; which
+of them should ask is a separate decision.
+
+---
+
+## Phase 12d — Skills with Scripts
+
+Goal: A skill can bring a script and have it run, without the script reaching anything the person did
+not allow. Approval is not enough by itself, since nobody reads a script closely each time, and a
+sandbox is not either, since what it lets through can be misused. So there are both.
+
+**Not a shell.** The tool is `skill/run`: a skill, one of the files in its `scripts/`, and a list of
+arguments. The model cannot compose a command line, so what was approved is what runs.
+
+**The sandbox is macOS's own**, `/usr/bin/sandbox-exec` with a profile written by the core. A trial on
+2026-12-30 (macOS 15.1) blocked writes outside one folder, reads of the home folder and the network,
+in child processes too. Apple marks the command deprecated, but Claude Code relies on it as well.
+Anthropic's [sandbox-runtime](https://github.com/anthropics/sandbox-runtime) wraps the same command and
+adds a list of allowed domains; it is not used because it needs Node, is a beta, and lets everything be
+read by default.
+
+- [ ] Add `skill/run`, which needs approval (Phase 12c) and starts the script from the skill's folder,
+  as the [format expects](https://agentskills.io/skill-creation/using-scripts). It cannot name a file
+  outside `scripts/`
+- [ ] Write the sandbox profile from the allowlist, so that a script reaches the same folders as the
+  `fs` tools and there is one list to look after. Added to it: reading the system, the interpreter
+  and the skill's folder, and a temporary folder made for the run. The rest of the home folder cannot
+  be read, and that includes `<PA_HOME>` outside the workspace, with its keys, sessions and memories
+- [ ] Do not run anything where there is no sandbox. Never fall back to running without one
+- [ ] Give the script an environment of its own: `PATH`, `HOME`, a temporary folder and little else. A
+  child inherits the core's by default, API keys included, and the sandbox does not hide it
+- [ ] Keep the network off unless the person allows it for that skill, and say so in the request. It
+  is all or nothing: allowing single domains takes a proxy. A script with the network can send away
+  whatever it can read, so the request lists the allowed folders too
+- [ ] Remember "always" for a script by a hash of the whole skill folder, so that any change to it,
+  through `ada skill update` or by hand, asks again. Keep these answers where no tool can write
+- [ ] Choose the interpreter from the file: its `#!` line or its extension, for `sh`, Python and Node.
+  Name the missing one in the error. Many are installed in the home folder (nvm, uv), which the
+  profile has to let be read
+- [ ] Support Python scripts that declare their dependencies, through `uv run`. It downloads them, so
+  it needs the network allowed, and a cache under `<PA_HOME>` because its own is not writable
+- [ ] End the whole process tree at the time limit, on `/stop` and at shutdown. Destroying only the
+  process leaves its children running (seen in a trial)
+- [ ] Close the script's input, so that one that asks a question fails instead of waiting. Return its
+  exit code, output and errors, cut to a limit that says how much is missing
+- [ ] Replace the warning about scripts in `ada skill add`: list them, and say each asks before it
+  first runs
+- [ ] Write tests against the real sandbox, on macOS: a script that reads the home folder, writes
+  outside, opens a connection, prints the environment, never ends, or prints without end
+
+Out of scope: commands written into a skill's instructions, such as `git` steps, which are Phase 12e;
+Linux, which has a different sandbox (bubblewrap); running scripts from scheduled tasks,
+where nobody is there to approve; and allowing single domains.
+
+---
+
+## Phase 12e — Shell Commands
+
+Goal: Follow a skill whose instructions say to run a command, as most of those written for coding
+agents do. The measure is this repository's own `feature-spec` skill: started from Ada, it reads the
+roadmap, creates the branch, asks its questions and writes the spec.
+
+This is `shell/run`: a command line the model wrote, where Phase 12d runs only files that came with a
+skill. It needs both of the phases before it, approval (12c) and the sandbox (12d).
+
+**A command needs a place to run.** The core is a daemon and has no current folder, so each command
+names one, which has to be allowed for writing (`/allow`, Phase 12c). There is no separate notion of a
+project: a second list of folders would only have to agree with the first.
+
+**The sandbox is the boundary, not the approval.** Matching the text of a command is easy to get
+around: Claude Code's documentation calls [rules on arguments
+fragile](https://code.claude.com/docs/en/permissions) and points to sandboxing. So a remembered
+answer only saves a question, and never widens what a command can reach.
+
+- [ ] Add `shell/run`: a command for `bash` and the folder to run it in, with Phase 12d's sandbox,
+  environment, limits and process handling. A folder that is not allowed leads to the same question
+  as with any other tool
+- [ ] Let the sandbox read git's own settings in the home folder (`~/.gitconfig`, `~/.config/git`
+  and the file `core.excludesFile` names): without the first, git does nothing at all
+- [ ] Keep `.git/hooks` and `.git/config` read-only in every allowed folder, for the `fs` tools too.
+  What is planted there runs later, outside the sandbox, when the person uses git. In a trial on
+  2026-12-30 a hook could be written until this was denied, and `git checkout -b` still worked
+  after. Work out the same for a worktree, whose `.git` is a file, and for `core.hooksPath`
+- [ ] Ask before every command, showing all of it and the folder. "Always" covers the program and its
+  subcommand (`git checkout`) in that folder, and only a plain command: one with `;`, `&&`, a pipe,
+  a redirection or a substitution asks each time
+- [ ] Let a command run outside the sandbox when it cannot work inside, such as `git push` and `gh`,
+  which need the network and the person's credentials. The model has to request it, the question says
+  so plainly, and the answer is only ever once or no
+- [ ] Tell the model, along with a skill's instructions, which of its tools stand for the ones that
+  skills name: `Bash`, `Read`, `Write`, and `AskUserQuestion`, for which it asks in its reply and
+  waits
+- [ ] Write tests: a hook or a setting planted through either tool, a write outside the
+  allowed folders, a compound command after "always", and a request to leave the sandbox
+- [ ] Run `feature-spec` from start to finish in a copy of this repository
+
+Out of scope: undoing what a command did, since the sandbox does not stop `git checkout .` from throwing
+away uncommitted work in an allowed folder; loading skills from a project's own `.claude/skills`, which
+would let any cloned repository give instructions (`ada skill add <folder>` does it on purpose);
+interactive commands; background processes such as a development server; and a multiple-choice
+question tool.
+
+---
+
+## Phase 13 — Personality & Long-Term Evolution
 
 Goal: Evolve the assistant into a durable long-term system.
 

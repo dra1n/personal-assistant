@@ -22,7 +22,7 @@ there for the client that connects at 9am, whatever happened to the process in b
   nothing after a restart.
 - Files that are only appended to: session logs, input history, daily memories.
 - Expiry, snoozing, and OS notifications.
-- `cognition/reflections/`, which Phase 12 removes.
+- `cognition/reflections/`, which Phase 13 removes.
 
 ## Design decisions
 

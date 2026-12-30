@@ -83,7 +83,7 @@ otherwise have to approximate one with.
   attached is Phase 11's problem, because that is where multiple clients first exist.
 - Branching or forking a session.
 - Cross-session search beyond what directory names and `session.edn` give for free.
-  Semantic search over sessions is a Phase 12 memory concern.
+  Semantic search over sessions is a Phase 13 memory concern.
 - Migration of memory records already extracted under the single-log regime.
 - Any migration, import, or compatibility handling for the old
   `<PA_HOME>/events/events.edn`. It is deleted by hand, once, outside the app.
